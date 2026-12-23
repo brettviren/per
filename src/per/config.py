@@ -15,10 +15,11 @@ from per.hosts import Host, Hosts, HostsError
 from per.select import Selector
 
 BACKENDS = ("uv", "mise", "git", "build")
-TOP_KEYS = {"dev", "sources", "sets", "assign", "exclude", "package"}
-SOURCE_KEYS = {"backend", "url", "dev"}
-PACKAGE_KEYS = {"source", "repo", "dev", "tag", "extras", "with", "python", "version", "options"}
-ONLY_FOR = {"extras": "uv", "with": "uv", "python": "uv", "version": "mise", "options": "mise"}
+TOP_KEYS = {"dev", "nag_days", "sources", "sets", "assign", "exclude", "package"}
+SOURCE_KEYS = {"backend", "url", "dev", "path", "build", "upstream"}
+ONLY_FOR = {"extras": "uv", "with": "uv", "python": "uv", "version": "mise", "options": "mise",
+            "path": "git", "build": "build", "upstream": "build", "bin": "build"}
+PACKAGE_KEYS = {"source", "repo", "dev", "tag", *ONLY_FOR}
 ASSIGN_KEYS = {"on", "sets", "packages", "except"}
 EXCLUDE_KEYS = {"on", "sets", "packages"}
 
@@ -33,6 +34,9 @@ class Source:
     backend: str = "uv"
     url: str | None = None  # template; None means the package name is all the backend needs
     dev: str | bool = True  # clone path template, True for DEV/REPO, False for never
+    path: str | None = None  # git: template for where the checkout goes
+    build: str | None = None  # build: shell command that builds and installs, run in the source
+    upstream: str | None = None  # build: template for the url of what this is a fork of
 
 
 BUILTIN = {s.name: s for s in (Source("pypi", dev=False), Source("mise", "mise", dev=False))}
@@ -50,6 +54,11 @@ class Package:
     python: str | None = None
     version: str = "latest"  # mise only, like options
     options: dict = field(default_factory=dict)
+    git: tuple[str, str | None] | None = None  # repository url and revision, if from git
+    path: Path | None = None  # git only
+    build: str | None = None  # build only, like upstream and bin
+    upstream: str | None = None
+    bin: str | None = None  # the program it installs, if not called as the package
 
 
 @dataclass
@@ -76,6 +85,7 @@ class Manifest:
     assigns: list[Assign]
     excludes: list[Assign]
     packages: dict[str, Package]
+    nag_days: int = 7
 
     def expand(self, items, trail: tuple[str, ...] = ()) -> dict[str, list[tuple[str, ...]]]:
         """Package names in ``items``, each with every chain of sets leading to it."""
@@ -161,6 +171,15 @@ def _fill(template: str, name: str, repo: str, where: str) -> str:
         raise ConfigError(f"{where}: bad template {template!r}; only {{name}} and {{repo}} are known") from None
 
 
+def split_git(url: str) -> tuple[str, str | None]:
+    """The repository and the revision of ``git+URL[@REV][#FRAGMENT]``."""
+    base = url.removeprefix("git+").partition("#")[0]
+    scheme, sep, rest = base.partition("://")
+    host, slash, path = rest.partition("/")  # an @ in the host part is a login
+    path, _, rev = path.partition("@")
+    return f"{scheme}{sep}{host}{slash}{path}", rev or None
+
+
 def repo_name(url: str) -> str:
     """The directory ``git clone URL`` would make."""
     last = url.split("#")[0].rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
@@ -175,7 +194,15 @@ def _source(name: str, d) -> Source:
     backend = _str(d, "backend", where) or "uv"
     if backend not in BACKENDS:
         raise ConfigError(f"{where}: backend must be one of {', '.join(BACKENDS)}")
-    return Source(name, backend, _str(d, "url", where), _dev(d, True, where))
+    for key in ("path", "build", "upstream"):
+        if key in d and ONLY_FOR[key] != backend:
+            raise ConfigError(f"{where}: {key} is for the {ONLY_FOR[key]} backend, not {backend}")
+    if backend in ("git", "build") and "url" not in d:
+        raise ConfigError(f"{where}: the {backend} backend needs a url")
+    if backend == "git" and "dev" in d:
+        raise ConfigError(f"{where}: a git checkout is where its path says; dev is for packages to install")
+    return Source(name, backend, _str(d, "url", where), _dev(d, backend != "git", where),
+                  _str(d, "path", where), _str(d, "build", where), _str(d, "upstream", where))
 
 
 def _package(name: str, d, ref_source: str | None, sources: dict[str, Source], dev_root: str) -> Package:
@@ -204,7 +231,8 @@ def _package(name: str, d, ref_source: str | None, sources: dict[str, Source], d
         if ONLY_FOR[key] != src.backend:
             raise ConfigError(f"{where}: {key} is for the {ONLY_FOR[key]} backend, not {src.backend}")
     clone_name = repo_name(url) if url else None  # before a tag, which may hold a "/"
-    if tag := _str(d, "tag", where):
+    tag = _str(d, "tag", where)
+    if tag and src.backend in ("uv", "mise"):  # the others keep url and tag apart
         if not url or src.backend == "mise":
             raise ConfigError(f"{where}: tag needs a git source")
         base, hash_, fragment = url.partition("#")
@@ -222,8 +250,32 @@ def _package(name: str, d, ref_source: str | None, sources: dict[str, Source], d
         path = Path(_fill(dev, name, repo, where)).expanduser()
     else:
         path = Path(dev_root).expanduser() / clone_name if dev and clone_name and src.backend != "mise" else None
+    if src.backend == "git":
+        path = None  # it has no dev clone
+    of_git, place = None, None
+    if src.backend in ("git", "build"):
+        of_git = (url.removeprefix("git+"), tag)
+    elif url and url.startswith("git+"):
+        of_git = split_git(url)
+
+    def either(key: str) -> str | None:
+        """A key of the package, or else the source's template for it."""
+        if own := _str(d, key, where):
+            return own
+        given = getattr(src, key)
+        return _fill(given, name, repo, where) if given and key != "build" else given
+
+    if src.backend == "git":
+        if not (place := either("path")):
+            raise ConfigError(f"{where}: needs a path for the checkout, here or in [sources.{given}]")
+        place = Path(place).expanduser()
+        if not place.is_absolute():
+            raise ConfigError(f"{where}: path must be absolute or start with ~")
+    if src.backend == "build" and not either("build"):
+        raise ConfigError(f"{where}: needs a build command, here or in [sources.{given}]")
     return Package(name, src.backend, given, spec, path, extras, _strs(d, "with", where), _str(d, "python", where),
-                   _str(d, "version", where) or "latest", options)
+                   _str(d, "version", where) or "latest", options,
+                   of_git, place, either("build"), either("upstream"), _str(d, "bin", where))
 
 
 def _assigns(data: dict, key: str, allowed: set[str], hosts: Hosts) -> list[Assign]:
@@ -274,7 +326,10 @@ def parse(text: str, path: Path, hosts: Hosts) -> Manifest:
 
         if not assigns and not sets:  # a plain list of packages is for every host
             assigns = [Assign("[package]", Selector.parse("*"), tuple(raw))]
-        m = Manifest(path, sources, sets, assigns, excludes, packages)
+        nag_days = data.get("nag_days", 7)
+        if type(nag_days) is not int or nag_days < 0:
+            raise ConfigError("nag_days must be a number of days")
+        m = Manifest(path, sources, sets, assigns, excludes, packages, nag_days)
         m.expand("@" + s for s in sets)  # find bad references now, whatever the host
         for a in (*assigns, *excludes):
             m.expand(a.items)

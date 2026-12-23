@@ -4,6 +4,7 @@
 # A package comes from its clone at DEV/REPO, editable, while that has modified
 # files or unpushed commits, and otherwise from its source.
 dev = "~/dev"
+nag_days = 7                    # `per status` nags about clones idle this long
 
 # ---- sources: where packages come from ---------------------------------------
 # Built in: "pypi" (uv, by name) and "mise".  {name} is the package's name and
@@ -12,11 +13,21 @@ dev = "~/dev"
 [sources.mine]
 url = "git+https://github.com/brettviren/{repo}"
 
+[sources.fork]                  # programs built from forks of mine
+backend = "build"
+url = "https://github.com/brettviren/{repo}"
+build = "~/scripts/bvcargo install"  # must also install the program
+
+[sources.home]                  # plain checkouts
+backend = "git"
+url = "git@git.example.org:bv/{repo}.git"
+path = "~/{name}"
+
 # ---- sets: SOURCE:NAME, @SET, or the name of a [package] table below ---------
 
 [sets]
-core = ["mine:per", "mine:clones", "mine:dee", "mine:mygits"]
-tools = ["@core", "mine:orgface", "mine:wget-spider", "wirecell"]
+core = ["home:scripts", "mine:per", "mine:clones", "mine:dee", "mine:mygits"]
+tools = ["@core", "fork:markless", "mine:orgface", "mine:wget-spider", "wirecell"]
 mise = ["mise:uv", "mise:claude", "mise:yt-dlp", "mise:github:dolthub/dolt"]
 
 # ---- what goes where ---------------------------------------------------------
@@ -38,13 +49,17 @@ packages = ["wget-spider"]
 
 # ---- packages that need more than a name -------------------------------------
 # Keys: source, repo, tag (else the default branch), dev (false: never use a
-# clone); for uv: extras, with, python; for mise: version, options.
+# clone); for uv: extras, with, python; for mise: version, options;
+# for git: path; for build: build, upstream, bin (the program, if named otherwise).
 
 [package.orgface]
 extras = ["semantic", "github"]
 
 [package.wirecell]              # a literal source, as `uv tool install` takes it
 source = "git+https://github.com/wirecell/wire-cell-python"
+
+[package.markless]
+upstream = "https://github.com/jvanderberg/markless"
 
 [package.wget-spider]
 tag = "v0.1.0"

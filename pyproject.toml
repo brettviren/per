@@ -8,6 +8,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "click>=8.2.1",
+    "tomlkit>=0.13",
 ]
 
 [build-system]
@@ -19,3 +20,6 @@ per = "per.__main__:cli"
 
 [dependency-groups]
 dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["tests"]

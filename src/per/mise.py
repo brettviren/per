@@ -76,6 +76,21 @@ def _edited(text: str) -> bool:
     return hashlib.sha256((sep + body).encode()).hexdigest() not in head
 
 
+def pending(pkgs: list[Package]) -> str | None:
+    """What stands between per.toml and the manifest, if anything."""
+    path = tools_file()
+    if not path.exists():
+        return f"{path} is not written yet" if pkgs else None
+    if _tools(path) == wanted(pkgs):
+        return None
+    return f"{path} " + ("was edited by hand or by `mise use -g`" if _edited(path.read_text()) else "is out of date")
+
+
+def adhoc() -> dict:
+    """The tools in mise's own global files."""
+    return _tools(config_dir() / "config.toml") | _tools(config_dir() / "config.local.toml")
+
+
 def write(pkgs: list[Package], force: bool = False, dry_run: bool = False) -> bool:
     """Bring per.toml up to date.  Returns whether it needed that."""
     path, tools = tools_file(), wanted(pkgs)
@@ -101,7 +116,7 @@ def write(pkgs: list[Package], force: bool = False, dry_run: bool = False) -> bo
 
 def elsewhere(pkgs: list[Package]) -> tuple[list[str], list[str]]:
     """Tools in mise's own global files: those per has too, and those it has not."""
-    names = {*_tools(config_dir() / "config.toml"), *_tools(config_dir() / "config.local.toml")}
+    names = set(adhoc())
     ours = {p.spec for p in pkgs}
     return sorted(names & ours), sorted(names - ours)
 

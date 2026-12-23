@@ -29,6 +29,7 @@ dev = "{dev}"
 url = "git+https://github.com/me/{{repo}}"
 [sources.fork]
 backend = "build"
+build = "make install"
 url = "https://github.com/me/{{repo}}"
 
 [sets]
@@ -259,7 +260,7 @@ def test_why(env):
 def test_commands(env):
     r = per(env, "install", "-n")
     assert r.exit_code == 0 and "git+https://github.com/me/per" in r.output
-    assert "skipping" in r.output and "markless" in r.output
+    assert "&& sh -c 'make install'" in r.output and "git clone https://github.com/me/markless" in r.output
     assert per(env, "install", "-n", "wormhole").exit_code == 1  # not for this host
     assert "me2@wcgpu0" in per(env, "hosts", "work").output
     assert per(env, "list", "-H", "nowhere").exit_code == 1
@@ -272,7 +273,7 @@ def test_one_failure_does_not_stop_the_rest(env, monkeypatch):
         returncode = 1
 
     monkeypatch.setattr("per.__main__.subprocess.run", lambda cmd: ran.append(cmd) or Result)
-    r = per(env, "upgrade")
+    r = per(env, "upgrade", "aqua:x/y", "per", "orgface", "spider")
     assert len(ran) == 4 and r.exit_code == 1 and "failed: mise, per" in r.output
 
 

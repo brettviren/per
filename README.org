@@ -1,7 +1,7 @@
 #+title: per - a personal package manager
 
 One manifest says which packages each of my accounts should have.  =per=
-installs them with ~uv~ and ~mise~; [[file:docs/design.md][the design]] says what is coming.
+installs them with ~uv~ and ~mise~, checks out repositories, and builds forks; [[file:docs/design.md][the design]] says what is coming.
 
 * Install
 
@@ -23,6 +23,9 @@ per why PACKAGE [-H HOST]   # and why, or why not
 per hosts "home+seat"       # which hosts a selector matches
 per install [-n]            # install everything for this host (-n: only show)
 per upgrade [-n]            # upgrade it
+per status                  # what differs, is outdated, stale or not in the manifest
+per adopt NAME --set SET    # add something installed here to the manifest
+per on 'work+!wcgpu0' status   # run a command on other hosts, over ssh
 #+end_example
 
 * Dev clones
@@ -33,6 +36,16 @@ files do not count.  =per install= says when a clone shadows the source.
 
 per decides this when it runs.  So run =per install PACKAGE= after starting to
 change a clone, after pushing it, and before removing it.
+
+=per status= nags about clones left alone for a week (=nag_days= in the
+manifest).  =per status --stale= shows only those, needs no network and is silent
+if there are none, so it suits a shell startup file or a timer.
+
+* Checkouts and forks
+
+A source with =backend = "git"= is a plain checkout at a =path=, like =~/scripts=.
+One with =backend = "build"= is compiled by its =build= command.  =per upgrade=
+fast-forwards checkouts and rebuilds forks that have new commits.
 
 * mise
 

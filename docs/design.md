@@ -55,15 +55,8 @@ Unknown tags, sets, sources, packages and keys are errors.  A config with only
 1. **Done:** hosts file, selectors, sets, sources, `list`, `why`, `hosts`; the
    uv backend with dev clones.
 2. **Done:** the mise backend, below.
-3. **`status`, `adopt` and remote hosts.**
-   - `status`: missing, wrong source (dev or release), outdated, clone gone,
-     and *untracked*: things uv, mise or cargo installed that the manifest
-     does not know, as candidates for `per adopt NAME --set SET`.
-   - `--on SELECTOR` runs the command on each matching host as `ssh DEST per
-     ...`.  The far per reads its own manifest and sees its own clones; status
-     warns if the manifests differ.
-4. **`git` and `build` backends**, for `~/scripts` and forks (markless,
-   claude-history, with `bvcargo install`).
+3. **Done:** `status`, `adopt` and `per on SELECTOR COMMAND`, below.
+4. **Done:** the `git` and `build` backends, below.
 5. **clones** takes hosts, and perhaps repos, from these files.
 
 ## mise
@@ -80,6 +73,47 @@ mise 2026.11.14:
 - A `mise.toml` in the current directory changes what `mise install TOOL`
   installs, so per runs mise from `/`.
 
+## Checkouts and forks
+
+- **git**: a checkout at its own `path`, such as `~/scripts`.  `install` makes it;
+  `upgrade` fast-forwards it, and refuses if files are modified or both sides
+  have new commits.  `status` nags if work in it is left alone.
+- **build**: a shell command run in the source, which must also install the
+  program.  It runs in the dev clone while that has work, and otherwise in per's
+  own checkout in `~/.cache/per/src`, as a clone in `~/dev` would claim I am
+  working on it.  Those checkouts keep build output (1.5 GB for markless) and
+  can be deleted.
+- per records what it built in `~/.local/state/per/built`, and builds again only
+  if the source, tag, command, commit or uncommitted changes differ, or the
+  program is gone.  `install` does not look for new commits; `upgrade` does.
+- `upstream` adds that remote to per's checkout, as `bvcargo` needs it to count
+  the fork's own commits.
+- They come after mise and uv, git first: builds use mise's Rust and
+  `~/scripts/bvcargo`.
+
+## Status
+
+`per status` changes nothing.  It compares the manifest with:
+
+- **uv's receipts**: source, revision, extras, `with` and Python.  Whether a git
+  tool is outdated is decided by comparing its commit with `git ls-remote`, as
+  `uv tool list --outdated` looks up git tools on PyPI by name and finds
+  unrelated projects.
+- **mise**: whether `per.toml` is current, then `mise ls` and `mise outdated`.
+- **dev clones**: see below.
+- **what else is installed** by uv, cargo or in mise's own config.
+
+`per adopt` writes a package to a set as it is installed here.  A tool run from a
+clone is added by its origin, never by path.  It edits the manifest in place,
+and only if the result is valid.
+
+## Other hosts
+
+`per on SELECTOR COMMAND` runs per at each host's ssh destination, all at once.
+Each uses its own manifest and clones, and gets the caller's digest of the
+manifest and hosts file so that it can say if they differ.  `PER_HOST` tells it
+which entry it is.  `adopt` is refused, as the manifest is shared.
+
 ## Stale dev clones
 
 The problem: a clone made for development stays the installed version long
@@ -89,7 +123,7 @@ after the work is done, and the work is never released.
 
 | part | where | why |
 |---|---|---|
-| notice and nag | `per status` | only per knows a tool is running from a clone and what it would be otherwise |
+| notice and nag (done) | `per status`, `per status --stale` | only per knows a tool is running from a clone and what it would be otherwise |
 | tag and publish | new `mygits release` | it already knows remotes, unpushed work, policy and forges |
 | flavor and version | `pkg-info show --json` | already does it for Python, Rust and others |
 | fork versions | `bvcargo` | derives `X.Y.ZbvN` from history, so forks need a push, not a tag |
@@ -99,8 +133,9 @@ A separate tool would have to relearn what both already know.
 
 - **Which clones.** One in use (see Principles) needs a commit, a push or both.
   A clean, pushed one is not used, and can go with no release needed.
-- **Clock.** Idle time: since the later of the last commit and the newest
-  change to a modified file.  Nag after 7 days (configurable).  Install time
+- **Clock.** Idle time: since the latest of the last commit, the newest change to
+  a modified file, and the making of the clone.  Nag after `nag_days`, by
+  default 7.  Install time
   does not work, as `uv tool upgrade` rewrites uv's receipt even when nothing
   changed.
 - **Releases** are a separate, softer reminder: commits since the last tag, or

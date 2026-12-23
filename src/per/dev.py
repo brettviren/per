@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,39 +15,83 @@ class Clone:
     path: Path
     modified: int = 0  # changed tracked files; untracked ones do not count
     unpushed: int = 0  # commits on the current branch that no remote has
+    idle_days: int = 0  # since the clone was made, its last commit or a change to a modified file
     problem: str | None = None  # git could not tell
+    # What would be lost with the clone, but does not make per use it:
+    untracked: int = 0
+    stashes: int = 0
+    elsewhere: int = 0  # unpushed commits on other branches
 
     @property
     def in_use(self) -> bool:
         """Whether it holds work its source lacks.  If git cannot tell, assume so."""
         return bool(self.modified or self.unpushed or self.problem)
 
-    def __str__(self) -> str:
+    @property
+    def work(self) -> str:
+        """The work that makes per use it, and how long it has been left."""
         parts = [self.problem] if self.problem else []
         parts += [f"{self.modified} modified"] if self.modified else []
         parts += [f"{self.unpushed} unpushed"] if self.unpushed else []
-        return f"{self.path} ({', '.join(parts) or 'clean'})"
+        parts += [f"idle {self.idle_days}d"] if self.idle_days else []
+        return ", ".join(parts)
+
+    @property
+    def leftovers(self) -> str:
+        """What a clone that is not in use still has that no remote does."""
+        found = ((self.untracked, "untracked"), (self.stashes, "stashed"),
+                 (self.elsewhere, "unpushed on other branches"))
+        return ", ".join(f"{n} {what}" for n, what in found if n)
+
+    def __str__(self) -> str:
+        return f"{self.path} ({self.work})"
+
+
+def git(path: Path, *args: str) -> str:
+    r = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError((r.stderr.strip().splitlines() or ["git failed"])[0])
+    return r.stdout
 
 
 def look(pkg: Package) -> Clone | None:
     """The package's dev clone, if this account has one.  Does not fetch."""
-    if not pkg.dev or not (pkg.dev / ".git").exists():
-        return None
+    return look_at(pkg.dev) if pkg.dev and (pkg.dev / ".git").exists() else None
 
-    def git(*args: str) -> str:
-        r = subprocess.run(["git", "-C", str(pkg.dev), *args], capture_output=True, text=True)
-        if r.returncode:
-            raise RuntimeError((r.stderr.strip().splitlines() or ["git failed"])[0])
-        return r.stdout
 
+def look_at(path: Path) -> Clone:
     try:
-        modified = len(git("status", "--porcelain", "--untracked-files=no").splitlines())
-        unpushed = int(git("rev-list", "--count", "HEAD", "--not", "--remotes"))
-    except (OSError, RuntimeError) as e:
-        return Clone(pkg.dev, problem=str(e))
-    return Clone(pkg.dev, modified, unpushed)
+        changed, untracked = [], 0
+        fields = iter(git(path, "status", "--porcelain", "-z", "--untracked-files=normal").split("\0"))
+        for f in fields:
+            if f.startswith("??"):
+                untracked += 1
+            elif f:
+                changed.append(path / f[3:])
+                if f[0] in "RC":  # the next field is the old name
+                    next(fields, None)
+        head = int(git(path, "rev-list", "--count", "HEAD", "--not", "--remotes"))
+        every = int(git(path, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes"))
+        times = [int(git(path, "log", "-1", "--format=%ct")), *(int(c.lstat().st_mtime) for c in changed if c.exists())]
+        if (made := path / ".git" / "description").exists():  # git writes it once, on cloning
+            times.append(int(made.stat().st_mtime))
+        stashes = len(git(path, "stash", "list").splitlines())
+    except (OSError, RuntimeError, ValueError) as e:
+        return Clone(path, problem=str(e))
+    idle = max(0, int((time.time() - max(times)) // 86400))
+    return Clone(path, len(changed), head, idle, None, untracked, stashes, every - head)
 
 
 def in_use(pkg: Package) -> Clone | None:
     clone = look(pkg)
     return clone if clone and clone.in_use else None
+
+
+def since_release(path: Path) -> str:
+    """How far the clone's branch is from its last tag."""
+    try:
+        tag = git(path, "describe", "--tags", "--abbrev=0").strip()
+    except (OSError, RuntimeError):
+        return "never tagged"
+    n = int(git(path, "rev-list", "--count", f"{tag}..HEAD"))
+    return f"{n} commits since {tag}" if n else f"released as {tag}"
