@@ -1,23 +1,42 @@
-#+title: per - a simple personal package manager.
+#+title: per - a personal package manager
 
-This is nothing much more than a loop over a list of packages calling ~uv~.
+One manifest says which packages each of my accounts should have.  =per=
+installs them with ~uv~ and ~mise~; [[file:docs/design.md][the design]] says what is coming.
 
-* Usage
-
-#+begin_example
-$ uv tool install git+https://github.com/brettviren/per
-#+end_example
-
-Make a config file and
+* Install
 
 #+begin_example
-$ per install
+uv tool install git+https://github.com/brettviren/per
 #+end_example
 
-Later,
+Then write two files, both the same on every account:
+
+- =~/.config/hosts.toml=: the accounts and their tags ([[file:examples/hosts.toml][example]]).
+- =~/.config/per/config.toml=: sources, sets of packages, and which hosts get
+  which sets ([[file:examples/config.toml][example]]).
+
+* Use
 
 #+begin_example
-$ per upgrade
+per list [-H HOST]          # what a host should have
+per why PACKAGE [-H HOST]   # and why, or why not
+per hosts "home+seat"       # which hosts a selector matches
+per install [-n]            # install everything for this host (-n: only show)
+per upgrade [-n]            # upgrade it
 #+end_example
 
-That's it for now.
+* Dev clones
+
+A package whose repository is cloned in =~/dev/= is installed from there,
+editable, while the clone has modified files or unpushed commits.  Untracked
+files do not count.  =per install= says when a clone shadows the source.
+
+per decides this when it runs.  So run =per install PACKAGE= after starting to
+change a clone, after pushing it, and before removing it.
+
+* mise
+
+=per install= writes this host's mise tools to =~/.config/mise/conf.d/per.toml=.
+Keep the =mise= directory out of anything shared between accounts, such as vcsh:
+per makes that file on each, and =config.toml= is then free for ad hoc =mise use
+-g=.  To change a tool that per manages, change the manifest.

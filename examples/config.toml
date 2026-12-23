@@ -1,0 +1,53 @@
+# ~/.config/per/config.toml: what each of my accounts should have installed.
+# One file for all hosts; ~/.config/hosts.toml declares them and their tags.
+
+# A package comes from its clone at DEV/REPO, editable, while that has modified
+# files or unpushed commits, and otherwise from its source.
+dev = "~/dev"
+
+# ---- sources: where packages come from ---------------------------------------
+# Built in: "pypi" (uv, by name) and "mise".  {name} is the package's name and
+# {repo} its `repo`, by default the same.
+
+[sources.mine]
+url = "git+https://github.com/brettviren/{repo}"
+
+# ---- sets: SOURCE:NAME, @SET, or the name of a [package] table below ---------
+
+[sets]
+core = ["mine:per", "mine:clones", "mine:dee", "mine:mygits"]
+tools = ["@core", "mine:orgface", "mine:wget-spider", "wirecell"]
+mise = ["mise:uv", "mise:claude", "mise:yt-dlp", "mise:github:dolthub/dolt"]
+
+# ---- what goes where ---------------------------------------------------------
+# on = "seat" (tag or host), "a+b" both, "!a" not, "a, b" either, "*" all.
+
+[[assign]]
+on = "*"
+sets = ["core", "mise"]
+
+[[assign]]
+on = "home"
+sets = ["tools"]
+packages = ["mise:television"]  # single packages work too
+except = ["wirecell"]           # left out of this assignment only
+
+[[exclude]]                     # beats every assignment
+on = "yobox"
+packages = ["wget-spider"]
+
+# ---- packages that need more than a name -------------------------------------
+# Keys: source, repo, tag (else the default branch), dev (false: never use a
+# clone); for uv: extras, with, python; for mise: version, options.
+
+[package.orgface]
+extras = ["semantic", "github"]
+
+[package.wirecell]              # a literal source, as `uv tool install` takes it
+source = "git+https://github.com/wirecell/wire-cell-python"
+
+[package.wget-spider]
+tag = "v0.1.0"
+
+[package.yt-dlp]
+options = { rename_exe = "yt-dlp" }

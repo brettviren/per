@@ -1,0 +1,23 @@
+# ~/.config/hosts.toml: my accounts, for every tool that needs to know them.
+# Tags group hosts; selectors in other files ("home+seat+!yobox") use them.
+
+[defaults]
+account = "bv"                  # login name, where an entry gives none
+
+[tags]
+laptop.tags = ["seat"]          # whatever is tagged laptop is also tagged seat
+
+[hosts.hokum]
+tags = ["home", "laptop"]
+
+[hosts.yobox]
+tags = ["home", "desktop"]
+
+[hosts.wcgpu0]
+tags = ["work", "gpu"]
+account = "bviren"              # ssh to bviren@wcgpu0
+
+[hosts.wcgpu0-data]             # another account on the same machine
+hostname = "wcgpu0"
+account = "data"
+tags = ["work"]
