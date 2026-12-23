@@ -48,7 +48,9 @@ def check_uv(pkgs: list[Package], clones: dict[str, dev.Clone], tools: dict[str,
     for p in pkgs:
         tool, clone = tools.get(uv.norm(p.name)), clones.get(p.name)
         clone = clone if clone and clone.in_use else None
-        if not tool:
+        if other := uv.other_name(p, tools):
+            out.append(Issue("misnamed", p.name, uv.rename_advice(p, other)))
+        elif not tool:
             out.append(Issue("missing", p.name, p.spec))
         elif tool.broken:
             out.append(Issue("broken", p.name, tool.broken))
@@ -96,7 +98,7 @@ def check_repos(pkgs: list[Package], clones: dict[str, dev.Clone], offline: bool
         return [i for i in pool.map(one, pkgs) if i]
 
 
-def _mise_json(*args: str) -> dict:
+def mise_json(*args: str) -> dict:
     r = subprocess.run(["mise", "-C", "/", *args, "--json"], capture_output=True, text=True, timeout=120)
     if r.returncode:
         raise RuntimeError((r.stderr.strip().splitlines() or ["mise failed"])[0])
@@ -113,11 +115,11 @@ def check_mise(pkgs: list[Package], offline: bool) -> list[Issue]:
             out.append(Issue("mise", "config.toml", f"also sets, and wins for: {', '.join(both)}"))
         if not pkgs:
             return out
-        have = _mise_json("ls")
+        have = mise_json("ls")
         gone = [p for p in pkgs if not any(v.get("active") and v.get("installed") for v in have.get(p.spec, []))]
         out += [Issue("missing", p.name, f"mise {p.spec}@{p.version}") for p in gone]
         if not offline:
-            late = _mise_json("outdated")
+            late = mise_json("outdated")
             out += [Issue("outdated", p.name, f"{late[p.spec].get('current')}, but {late[p.spec].get('latest')} is out")
                     for p in pkgs if p.spec in late and p not in gone]
         return out
@@ -135,13 +137,18 @@ def cargo_installed() -> dict[str, str]:
         return {}
 
 
-def untracked(m: Manifest, res: Resolved, tools: dict[str, uv.Tool]) -> tuple[list[Issue], dict[str, list[str]]]:
-    """Installed things the manifest does not give this host: known ones, and by installer the rest."""
+def untracked(m: Manifest, res: Resolved, tools: dict[str, uv.Tool], skip: set[str] = frozenset()) -> tuple[list[Issue], dict[str, list[str]]]:
+    """Installed things the manifest does not give this host: known ones, and by installer the rest.
+
+    ``skip`` holds those already dealt with, as uv:NAME and so on.
+    """
     in_uv = {uv.norm(n): n for n, p in m.packages.items() if p.backend == "uv"}
     in_mise = {p.spec: n for n, p in m.packages.items() if p.backend == "mise"}
     ends = {n.rsplit("/", 1)[-1] for n in m.packages}
     extra, unknown = [], {"uv": [], "mise": [], "cargo": []}
     for name, tool in tools.items():
+        if f"uv:{name}" in skip:
+            continue
         if name in in_uv:
             if in_uv[name] not in res.packages:
                 extra.append(Issue("extra", in_uv[name], "installed by uv, but not meant for this host"))
@@ -159,7 +166,7 @@ def untracked(m: Manifest, res: Resolved, tools: dict[str, uv.Tool]) -> tuple[li
         extra.append(Issue("unknown", "mise", str(e)))
     built = {n for n, p in m.packages.items() if p.backend == "build"}
     for name in cargo_installed():
-        if name in built and name in res.packages:
+        if name in built and name in res.packages or {f"cargo:{name}", f"build:{name}"} & skip:
             continue
         if name in ends:
             extra.append(Issue("extra", name, "installed by cargo, but the manifest gets it another way"))

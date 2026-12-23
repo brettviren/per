@@ -11,7 +11,7 @@ from pathlib import Path
 
 import click
 
-from per import config, dev, fleet, hosts, mise, repo, status, uv
+from per import config, dev, fleet, hosts, mise, removal, repo, status, uv
 
 
 class State:
@@ -48,7 +48,7 @@ class State:
         return [have[n] for n in names] if names else list(have.values())
 
 
-REMOTE = ("status", "install", "upgrade", "list", "why")  # adopt is not, as the manifest is shared
+REMOTE = ("status", "install", "upgrade", "remove", "list", "why")  # adopt is not, as the manifest is shared
 PATH = click.Path(dir_okay=False, path_type=Path)
 host_option = click.option("-H", "--host", "host_name", metavar="HOST", help="Another host than this one.")
 dry_option = click.option("-n", "--dry-run", is_flag=True, help="Only show the commands.")
@@ -138,6 +138,22 @@ def run(commands: list[tuple[str, list[str]]], dry_run: bool, failed: list[str])
             failed.append(label)
 
 
+def after(by: dict[str, list[config.Package]], failed: list[str]) -> None:
+    """Note what is now installed, so that per can remove it once unwanted."""
+    done = {removal.key(p) for p in by["mise"]} if "mise" not in failed else set()
+    tools = uv.installed()
+    for p in by["uv"]:
+        if p.name in failed:
+            continue
+        if other := uv.other_name(p, tools):
+            click.echo(f"error: {p.name}: {uv.rename_advice(p, other)}", err=True)
+            failed.append(p.name)
+            done.add(f"uv:{other}")
+        elif uv.norm(p.name) in tools:
+            done.add(removal.key(p))
+    removal.note(add=done)
+
+
 def finish(failed: list[str]) -> None:
     if failed:
         raise click.ClickException(f"failed: {', '.join(failed)}")
@@ -202,9 +218,15 @@ def cmd_install(state, force, dry_run, packages):
     commands += [(p.name, uv.install_command(p, clones.get(p.name), force)) for p in uv_pkgs]
     try:
         run(commands, dry_run, failed)
+        if not dry_run:
+            after(by, failed)
         sync_repos(by, clones, False, force, dry_run, failed)  # last, as builds may need mise's tools
         finish(failed)
     finally:
+        if not packages:
+            unwanted, _ = removal.find(st.manifest, st.host(None), st.manifest.resolve(st.hosts.get()), uv.installed())
+            if unwanted:
+                click.echo(f"notice: `per remove` would remove: {', '.join(u.key for u in unwanted)}", err=True)
         notice_shadow(clones, shadowed)  # last, where it will be seen
 
 
@@ -232,7 +254,11 @@ def cmd_status(state, offline, stale):
         found = status.check_uv([p for p in pkgs if p.backend == "uv"], clones, tools, offline)
         found += status.check_mise([p for p in pkgs if p.backend == "mise"], offline)
         found += status.check_repos([p for p in pkgs if p.backend in ("git", "build")], clones, offline)
-        extra, unknown = status.untracked(st.manifest, res, tools)
+        unwanted, trouble = removal.find(st.manifest, h, res, tools)
+        keys = {u.key for u in unwanted}
+        found += trouble + removal.clashes(tools, keys)
+        found += [status.Issue("unwanted", u.key, u.why) for u in unwanted]
+        extra, unknown = status.untracked(st.manifest, res, tools, keys)
         issues = found + extra + issues
     if issues:
         table([(i.kind, i.name, i.text.replace(f"{Path.home()}/", "~/")) for i in issues])
@@ -241,12 +267,78 @@ def cmd_status(state, offline, stale):
     if not stale:
         if any(i.kind in ("missing", "broken", "differs", "mise") for i in issues):
             click.echo("`per install` fixes what is missing, broken or differs.")
+        if any(i.kind == "unwanted" for i in issues):
+            click.echo("`per remove` uninstalls what is unwanted.")
         if any(i.kind == "outdated" for i in issues):
             click.echo("`per upgrade` updates what is outdated.")
         if unknown.keys() & {"uv", "mise"}:
             click.echo("`per adopt NAME --set SET` adds a package to the manifest.")
         if not issues:
             click.echo(f"{h.name}: all {len(pkgs)} packages are as the manifest says")
+
+
+@cli.command("remove")
+@click.argument("packages", nargs=-1)
+@click.option("-y", "--yes", is_flag=True, help="Do not ask first.")
+@dry_option
+@click.pass_obj
+def cmd_remove(state, packages, yes, dry_run):
+    """Uninstall PACKAGES that are unwanted here, by default all of them.
+
+    Unwanted is what per installed but the manifest no longer gives this host, and
+    what a [[remove]] table names.  `per status` lists them, as uv:NAME and so on.
+    Dev clones and checkouts are never deleted, only per's own copies in ~/.cache.
+    """
+    st = state()
+    h = st.host(None)
+    res = st.manifest.resolve(h)
+    failed: list[str] = []
+    try:  # mise only lets go of a tool once no config asks for it
+        ours = [p for p in res.packages.values() if p.backend == "mise"]
+        if mise.write(ours, dry_run=dry_run):
+            click.echo(f"{'would write' if dry_run else 'wrote'} {mise.tools_file()}")
+    except (mise.MiseError, OSError) as e:
+        click.echo(f"error: {e}", err=True)
+        failed.append("mise")
+    tools = uv.installed()
+    unwanted, trouble = removal.find(st.manifest, h, res, tools)
+    for i in trouble:
+        click.echo(f"{i.kind}: {i.name}: {i.text}", err=True)
+    if packages:
+        if wrong := set(packages) - {u.key for u in unwanted}:
+            raise click.ClickException(f"not unwanted: {', '.join(sorted(wrong))}; drop it from the manifest, "
+                                       "or name it in a [[remove]] table")
+        unwanted = [u for u in unwanted if u.key in packages]
+    if not unwanted:
+        click.echo("nothing to remove")
+        return finish(failed)
+    table([(u.key, u.why) for u in unwanted])
+    if not dry_run and not yes:
+        click.confirm("Remove these?", abort=True)
+
+    gone = set()
+    for u in unwanted:
+        bad: list[str] = []
+        run([(u.key, c) for c in u.commands], dry_run, bad)
+        for t in u.trees if not bad else ():
+            click.echo(f"{'would delete' if dry_run else 'deleting'} {t}")
+            if not dry_run:
+                try:
+                    removal.delete(t)
+                except (OSError, RuntimeError) as e:
+                    click.echo(f"error: {e}", err=True)
+                    bad.append(u.key)
+        if u.by_hand:
+            click.echo(f"notice: {u.name}: per does not know how to uninstall {u.by_hand}; delete it by hand", err=True)
+        if bad:
+            failed.append(u.key)
+        else:
+            gone.add(u.key)
+    if not dry_run:
+        for link in removal.relink(tools, {k[3:] for k in gone if k.startswith("uv:")}):
+            click.echo(f"restored {link}, which uv removed along with a tool of the same command")
+        removal.note(drop=gone)
+    finish(failed)
 
 
 @cli.command("adopt")
@@ -338,6 +430,8 @@ def cmd_upgrade(state, dry_run, packages):
     mise_pkgs, uv_pkgs = by["mise"], by["uv"]
     commands = [("mise", mise.upgrade_command(mise_pkgs))] if mise_pkgs else []
     run(commands + [(p.name, uv.upgrade_command(p)) for p in uv_pkgs], dry_run, failed := [])
+    if not dry_run:
+        after(by, failed)
     clones = {p.name: c for p in by["build"] if (c := dev.in_use(p))}
     sync_repos(by, clones, True, False, dry_run, failed)
     finish(failed)

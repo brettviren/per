@@ -24,6 +24,7 @@ per hosts "home+seat"       # which hosts a selector matches
 per install [-n]            # install everything for this host (-n: only show)
 per upgrade [-n]            # upgrade it
 per status                  # what differs, is outdated, stale or not in the manifest
+per remove [-n]             # uninstall what is no longer wanted, after asking
 per adopt NAME --set SET    # add something installed here to the manifest
 per on 'work+!wcgpu0' status   # run a command on other hosts, over ssh
 #+end_example
@@ -46,6 +47,20 @@ if there are none, so it suits a shell startup file or a timer.
 A source with =backend = "git"= is a plain checkout at a =path=, like =~/scripts=.
 One with =backend = "build"= is compiled by its =build= command.  =per upgrade=
 fast-forwards checkouts and rebuilds forks that have new commits.
+
+* Removing packages
+
+Drop a package from the manifest and =per remove= uninstalls it, on each host
+where per installed it.  For anything else, say what installed it:
+
+#+begin_src toml
+[[remove]]
+on = "*"
+packages = ["uv:herbie", "cargo:markless"]
+#+end_src
+
+Use =per on '*' remove -n= to look, and =per on '*' remove -y= to do it, as there is
+nobody to ask on another host.
 
 * mise
 

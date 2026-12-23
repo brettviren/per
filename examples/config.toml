@@ -27,7 +27,7 @@ path = "~/{name}"
 
 [sets]
 core = ["home:scripts", "mine:per", "mine:clones", "mine:dee", "mine:mygits"]
-tools = ["@core", "fork:markless", "mine:orgface", "mine:wget-spider", "wirecell"]
+tools = ["@core", "fork:claude-history", "mine:orgface", "mine:wget-spider", "wirecell"]
 mise = ["mise:uv", "mise:claude", "mise:yt-dlp", "mise:github:dolthub/dolt"]
 
 # ---- what goes where ---------------------------------------------------------
@@ -47,6 +47,10 @@ except = ["wirecell"]           # left out of this assignment only
 on = "yobox"
 packages = ["wget-spider"]
 
+[[remove]]                      # uninstall what per did not install itself;
+on = "*"                        # what it did, just drop from the sets
+packages = ["uv:herbie", "cargo:markless"]
+
 # ---- packages that need more than a name -------------------------------------
 # Keys: source, repo, tag (else the default branch), dev (false: never use a
 # clone); for uv: extras, with, python; for mise: version, options;
@@ -58,8 +62,8 @@ extras = ["semantic", "github"]
 [package.wirecell]              # a literal source, as `uv tool install` takes it
 source = "git+https://github.com/wirecell/wire-cell-python"
 
-[package.markless]
-upstream = "https://github.com/jvanderberg/markless"
+[package.claude-history]
+upstream = "https://github.com/raine/claude-history"
 
 [package.wget-spider]
 tag = "v0.1.0"

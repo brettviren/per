@@ -136,23 +136,31 @@ def check_git(pkg: Package, offline: bool) -> tuple[str, str] | None:
 # ---- build -------------------------------------------------------------------
 
 
-def _home(var: str, default: str) -> Path:
+def home(var: str, default: str) -> Path:
     return Path(os.environ.get(var) or Path.home() / default) / "per"
+
+
+def checkouts() -> Path:
+    return home("XDG_CACHE_HOME", ".cache") / "src"
+
+
+def records() -> Path:
+    return home("XDG_STATE_HOME", ".local/state") / "built"
 
 
 def checkout(pkg: Package) -> Path:
     """per's own checkout for building a package."""
-    return _home("XDG_CACHE_HOME", ".cache") / "src" / quote(pkg.name, safe="")
+    return checkouts() / quote(pkg.name, safe="")
 
 
-def _record_file(pkg: Package) -> Path:
-    return _home("XDG_STATE_HOME", ".local/state") / "built" / (quote(pkg.name, safe="") + ".json")
+def _record_file(name: str) -> Path:
+    return records() / (quote(name, safe="") + ".json")
 
 
-def record(pkg: Package) -> dict:
+def read_record(name: str) -> dict:
     """What per last built for a package; empty if nothing."""
     try:
-        return json.loads(_record_file(pkg).read_text())
+        return json.loads(_record_file(name).read_text())
     except (OSError, ValueError):
         return {}
 
@@ -201,7 +209,7 @@ def _fetch(pkg: Package, path: Path, dry_run: bool) -> None:
 
 def sync_build(pkg: Package, clone: dev.Clone | None, upgrade: bool, force: bool, dry_run: bool) -> None:
     """Build and install a package, unless what is there will do."""
-    had, plan = record(pkg), _plan(pkg, clone)
+    had, plan = read_record(pkg.name), _plan(pkg, clone)
     same = not force and program(pkg) and all(had.get(k) == v for k, v in plan.items())
     if clone:
         path = clone.path
@@ -219,16 +227,16 @@ def sync_build(pkg: Package, clone: dev.Clone | None, upgrade: bool, force: bool
         click.echo(f"{pkg.name}: already built at {now['commit'][:9]}")
         return
     _do(cmd, path)
-    file = _record_file(pkg)
+    file = _record_file(pkg.name)
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps(now | {"time": int(time.time())}, indent=1) + "\n")
+    file.write_text(json.dumps(now | {"time": int(time.time()), "program": program(pkg)}, indent=1) + "\n")
     if not program(pkg):
         raise RepoError(f"built, but there is no program {pkg.bin or pkg.name}; "
                         f"if it has another name, set bin in [package.{pkg.name}]")
 
 
 def check_build(pkg: Package, clone: dev.Clone | None, offline: bool) -> tuple[str, str] | None:
-    had, plan = record(pkg), _plan(pkg, clone)
+    had, plan = read_record(pkg.name), _plan(pkg, clone)
     if not program(pkg):
         return "missing", f"to build from {plan['source']}"
     if not had:

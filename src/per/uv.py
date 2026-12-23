@@ -54,6 +54,7 @@ class Tool:
     with_: frozenset[str] = field(default_factory=frozenset)  # names, or urls for git
     python: str | None = None
     broken: str | None = None
+    commands: tuple[Path, ...] = ()  # the links uv made
 
     @property
     def source(self) -> str:
@@ -101,7 +102,8 @@ def _tool(env: Path) -> Tool:
     return Tool(name, env, Path(path) if path else None, _git(first["git"]) if "git" in first else None,
                 first.get("specifier", ""), frozenset(map(norm, first.get("extras", []))),
                 frozenset(same_repo(_git(w["git"])[0]) if "git" in w else w["name"] for w in rest),
-                t.get("python"), broken)
+                t.get("python"), broken,
+                tuple(Path(e["install-path"]) for e in t.get("entrypoints", []) if "install-path" in e))
 
 
 def installed() -> dict[str, Tool]:
@@ -117,6 +119,21 @@ def same_repo(url: str) -> str:
     if m := re.fullmatch(r"(?:ssh://)?(?:[^@/]+@)?([^:/]+)[:/](?!/)(.+)", url):  # ssh, as in a clone's remote
         url = f"https://{m[1]}/{m[2]}"
     return url.lower()
+
+
+def other_name(pkg: Package, tools: dict[str, Tool]) -> str | None:
+    """The name uv has the package under, if that is not the manifest's."""
+    if norm(pkg.name) in tools:
+        return None
+    for t in tools.values():
+        if (pkg.git and t.git and same_repo(t.git[0]) == same_repo(pkg.git[0])
+                or t.path and pkg.dev and t.path.exists() and pkg.dev.exists() and t.path.samefile(pkg.dev)):
+            return t.name
+    return None
+
+
+def rename_advice(pkg: Package, name: str) -> str:
+    return f"the project is really named {name}; in the manifest, call it that, with repo = \"{pkg.dev.name if pkg.dev else pkg.name}\""
 
 
 def mismatch(tool: Tool, pkg: Package, clone: Clone | None) -> str | None:

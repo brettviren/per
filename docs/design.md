@@ -57,7 +57,8 @@ Unknown tags, sets, sources, packages and keys are errors.  A config with only
 2. **Done:** the mise backend, below.
 3. **Done:** `status`, `adopt` and `per on SELECTOR COMMAND`, below.
 4. **Done:** the `git` and `build` backends, below.
-5. **clones** takes hosts, and perhaps repos, from these files.
+5. **On hold:** clones and dee keep their own host lists until there is a Python
+   package for `hosts.toml`.
 
 ## mise
 
@@ -81,7 +82,7 @@ mise 2026.11.14:
 - **build**: a shell command run in the source, which must also install the
   program.  It runs in the dev clone while that has work, and otherwise in per's
   own checkout in `~/.cache/per/src`, as a clone in `~/dev` would claim I am
-  working on it.  Those checkouts keep build output (1.5 GB for markless) and
+  working on it.  Those checkouts keep build output (1 to 1.5 GB for a large Rust program) and
   can be deleted.
 - per records what it built in `~/.local/state/per/built`, and builds again only
   if the source, tag, command, commit or uncommitted changes differ, or the
@@ -90,6 +91,30 @@ mise 2026.11.14:
   the fork's own commits.
 - They come after mise and uv, git first: builds use mise's Rust and
   `~/scripts/bvcargo`.
+
+## Removal
+
+A package is unwanted here if either holds:
+
+- **per installed it and the manifest no longer gives it to this host.**  Each
+  account has a ledger, `~/.local/state/per/installed.json`, of what `install`
+  and `upgrade` handled, and the records of what per built.  Dropping a package
+  from the manifest, or excluding it here, is then enough.
+- **A `[[remove]]` table names it**, by installer: `uv:NAME`, `mise:TOOL` or
+  `cargo:CRATE`.  This is for what per did not install, or did before it kept a
+  ledger.  It can go once every host has run `per remove`.
+
+What neither covers is only reported.  `per status` lists what is unwanted and
+`per remove` uninstalls it, after asking.
+
+- A wanted package is kept even if `[[remove]]` names it; status says so.
+- mise tools go with `mise prune TOOL`, which keeps versions that a project's
+  config asks for or a process is running.
+- uv deletes a tool's commands even if another tool has since taken them over.
+  per restores those links.  status also reports commands in several tools, and
+  packages whose project has another name than the manifest gives.
+- For a build, per's checkout is deleted, and the crate uninstalled if per built
+  it.  Dev clones and `git` checkouts are never deleted.
 
 ## Status
 

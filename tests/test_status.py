@@ -157,7 +157,7 @@ def test_mise_status(env, monkeypatch):
     assert "not written yet" in status.check_mise([p], True)[0].text
     mise.write([p])
     said = {"ls": {}, "outdated": {}}
-    monkeypatch.setattr(status, "_mise_json", lambda cmd: said[cmd])
+    monkeypatch.setattr(status, "mise_json", lambda cmd: said[cmd])
     assert [i.kind for i in status.check_mise([p], False)] == ["missing"]
     said["ls"] = {"fzf": [{"active": True, "installed": True}]}
     assert status.check_mise([p], False) == []

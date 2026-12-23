@@ -15,13 +15,15 @@ from per.hosts import Host, Hosts, HostsError
 from per.select import Selector
 
 BACKENDS = ("uv", "mise", "git", "build")
-TOP_KEYS = {"dev", "nag_days", "sources", "sets", "assign", "exclude", "package"}
+TOP_KEYS = {"dev", "nag_days", "sources", "sets", "assign", "exclude", "remove", "package"}
 SOURCE_KEYS = {"backend", "url", "dev", "path", "build", "upstream"}
 ONLY_FOR = {"extras": "uv", "with": "uv", "python": "uv", "version": "mise", "options": "mise",
             "path": "git", "build": "build", "upstream": "build", "bin": "build"}
 PACKAGE_KEYS = {"source", "repo", "dev", "tag", *ONLY_FOR}
 ASSIGN_KEYS = {"on", "sets", "packages", "except"}
 EXCLUDE_KEYS = {"on", "sets", "packages"}
+REMOVE_KEYS = {"on", "packages"}
+REMOVE_FROM = ("uv", "mise", "cargo")
 
 
 class ConfigError(ValueError):
@@ -86,6 +88,12 @@ class Manifest:
     excludes: list[Assign]
     packages: dict[str, Package]
     nag_days: int = 7
+    removes: list[Assign] = field(default_factory=list)
+
+    def removals(self, host: Host) -> dict[str, str]:
+        """What [[remove]] says to uninstall from a host, as uv:NAME and so on, and where."""
+        return {item: f'{r.where} on "{r.on}"' for r in self.removes if r.on.matches(host.name, host.tags)
+                for item in r.items}
 
     def expand(self, items, trail: tuple[str, ...] = ()) -> dict[str, list[tuple[str, ...]]]:
         """Package names in ``items``, each with every chain of sets leading to it."""
@@ -308,6 +316,12 @@ def parse(text: str, path: Path, hosts: Hosts) -> Manifest:
         assigns = _assigns(data, "assign", ASSIGN_KEYS, hosts)
         excludes = _assigns(data, "exclude", EXCLUDE_KEYS, hosts)
 
+        removes = _assigns(data, "remove", REMOVE_KEYS, hosts)
+        for x in removes:
+            if bad := [i for i in x.items if i.partition(":")[0] not in REMOVE_FROM or not i.partition(":")[2]]:
+                raise ConfigError(f"{x.where}: {', '.join(bad)}: say what installed it, as in "
+                                  + ", ".join(f"{b}:NAME" for b in REMOVE_FROM))
+
         # Every package some set, assignment or [package] table introduces.
         wanted: dict[str, str | None] = dict.fromkeys(raw)
         for ref in (*(r for s in sets.values() for r in s), *(r for a in assigns for r in a.items)):
@@ -329,7 +343,7 @@ def parse(text: str, path: Path, hosts: Hosts) -> Manifest:
         nag_days = data.get("nag_days", 7)
         if type(nag_days) is not int or nag_days < 0:
             raise ConfigError("nag_days must be a number of days")
-        m = Manifest(path, sources, sets, assigns, excludes, packages, nag_days)
+        m = Manifest(path, sources, sets, assigns, excludes, packages, nag_days, removes)
         m.expand("@" + s for s in sets)  # find bad references now, whatever the host
         for a in (*assigns, *excludes):
             m.expand(a.items)
