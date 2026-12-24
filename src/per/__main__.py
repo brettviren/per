@@ -10,39 +10,43 @@ import subprocess
 from pathlib import Path
 
 import click
+import teli
 
-from per import config, dev, fleet, hosts, mise, removal, repo, status, uv
+from per import config, dev, fleet, mise, removal, repo, status, uv
 
 
 class State:
     def __init__(self, config_path: Path | None, hosts_path: Path | None):
         try:
-            self.hosts = hosts.load(hosts_path)
-            self.manifest = config.load(config_path, self.hosts)
-        except (config.ConfigError, hosts.HostsError) as e:
+            self.manifest = config.load(config_path, hosts_path)
+        except config.ConfigError as e:
             raise click.ClickException(str(e)) from None
+        for w in self.manifest.model.warnings:
+            click.echo(f"warning: {w}", err=True)
         asked = os.environ.get(fleet.ENV_DIGEST)
         if asked and asked != self.digest():
             click.echo("notice: the manifest or hosts file here is not the one where you ran per", err=True)
 
     def digest(self) -> str:
         """Identifies the manifest and hosts file, to compare accounts."""
-        files = [p.read_bytes() if p.exists() else b"" for p in (self.manifest.path, self.hosts.path)]
+        files = [p.read_bytes() for p in (self.manifest.path, self.manifest.hosts_path)]
         return hashlib.sha256(b"\0".join(files)).hexdigest()[:16]
 
-    def host(self, name: str | None) -> hosts.Host:
-        h = self.hosts.get(name)
-        if not h.declared:
-            if name:
-                raise click.ClickException(f"{name}: not a host in {self.hosts.path}")
-            if self.hosts.hosts:
-                who = f"{h.account}@{h.name}" if h.account else h.name
-                click.echo(f"warning: {who} is not in {self.hosts.path}, so only '*' applies to it", err=True)
-        return h
+    def host(self, name: str | None = None) -> teli.Entity:
+        try:
+            return self.manifest.host(name)
+        except config.ConfigError as e:
+            raise click.ClickException(str(e)) from None
+
+    def select(self, selector: str) -> list[teli.Entity]:
+        try:
+            return self.manifest.select(selector)
+        except config.ConfigError as e:
+            raise click.ClickException(str(e)) from None
 
     def chosen(self, names: tuple[str, ...]) -> list[config.Package]:
         """This host's packages, or just the named ones."""
-        have = self.manifest.resolve(self.host(None)).packages
+        have = self.manifest.on[self.host().name]
         if unknown := [n for n in names if n not in have]:
             raise click.ClickException(f"not for this host: {', '.join(unknown)} (see per why)")
         return [have[n] for n in names] if names else list(have.values())
@@ -79,9 +83,9 @@ def cmd_list(state, host_name):
     """
     st = state()
     h = st.host(host_name)
-    local = h.name == st.hosts.get().name
+    local = st.manifest.is_here(h)
     rows = []
-    for p in st.manifest.resolve(h).packages.values():
+    for p in st.manifest.on[h.name].values():
         clone = dev.in_use(p) if local else None
         spec = f"{p.spec}@{p.version}" if p.backend == "mise" else p.spec
         if p.backend in ("git", "build") and p.git[1]:
@@ -97,16 +101,13 @@ def cmd_list(state, host_name):
 @host_option
 @click.pass_obj
 def cmd_why(state, package, host_name):
-    """Explain why a host should or should not have PACKAGE."""
+    """Explain why a host should or should not have PACKAGE, and where its values come from."""
     st = state()
     h = st.host(host_name)
     name = package if package in st.manifest.packages else config.package_name(package)
     if name not in st.manifest.packages:
         raise click.ClickException(f"{package}: not in {st.manifest.path}")
-    res = st.manifest.resolve(h)
-    click.echo(f"{name}: {'yes' if name in res.packages else 'no'}, on {h.name} ({', '.join(h.tags) or 'no tags'})")
-    for reason in res.why.get(name, ["nothing assigns it to this host"]):
-        click.echo(f"  {reason}")
+    click.echo(st.manifest.model.why("packages", name, on=h))
 
 
 @cli.command("hosts")
@@ -115,12 +116,8 @@ def cmd_why(state, package, host_name):
 def cmd_hosts(state, selector):
     """List the hosts SELECTOR matches, by default all."""
     st = state()
-    try:
-        found = st.hosts.select(st.hosts.selector(selector, "SELECTOR"))
-    except hosts.HostsError as e:
-        raise click.ClickException(str(e)) from None
-    here = st.hosts.get().name
-    table([("*" if h.name == here else "", h.name, h.destination, ", ".join(h.tags)) for h in found])
+    table([("*" if st.manifest.is_here(h) else "", h.name, h["destination"], ", ".join(h.tags))
+           for h in st.select(selector)])
 
 
 def run(commands: list[tuple[str, list[str]]], dry_run: bool, failed: list[str]) -> None:
@@ -224,7 +221,7 @@ def cmd_install(state, force, dry_run, packages):
         finish(failed)
     finally:
         if not packages:
-            unwanted, _ = removal.find(st.manifest, st.host(None), st.manifest.resolve(st.hosts.get()), uv.installed())
+            unwanted, _ = removal.find(st.manifest, st.host(), uv.installed())
             if unwanted:
                 click.echo(f"notice: `per remove` would remove: {', '.join(u.key for u in unwanted)}", err=True)
         notice_shadow(clones, shadowed)  # last, where it will be seen
@@ -242,9 +239,9 @@ def cmd_status(state, offline, stale):
     manifest does not know.  Nothing is changed.
     """
     st = state()
-    h = st.host(None)
-    res = st.manifest.resolve(h)
-    pkgs = list(res.packages.values())
+    h = st.host()
+    wanted = st.manifest.on[h.name]
+    pkgs = list(wanted.values())
     clones = {p.name: c for p in pkgs if (c := dev.look(p))}
     clones |= {p.name: dev.look_at(p.path) for p in pkgs if p.path and (p.path / ".git").exists()}
     issues = status.nags(pkgs, clones, st.manifest.nag_days)
@@ -254,11 +251,11 @@ def cmd_status(state, offline, stale):
         found = status.check_uv([p for p in pkgs if p.backend == "uv"], clones, tools, offline)
         found += status.check_mise([p for p in pkgs if p.backend == "mise"], offline)
         found += status.check_repos([p for p in pkgs if p.backend in ("git", "build")], clones, offline)
-        unwanted, trouble = removal.find(st.manifest, h, res, tools)
+        unwanted, trouble = removal.find(st.manifest, h, tools)
         keys = {u.key for u in unwanted}
         found += trouble + removal.clashes(tools, keys)
         found += [status.Issue("unwanted", u.key, u.why) for u in unwanted]
-        extra, unknown = status.untracked(st.manifest, res, tools, keys)
+        extra, unknown = status.untracked(st.manifest, wanted, tools, keys)
         issues = found + extra + issues
     if issues:
         table([(i.kind, i.name, i.text.replace(f"{Path.home()}/", "~/")) for i in issues])
@@ -290,18 +287,17 @@ def cmd_remove(state, packages, yes, dry_run):
     Dev clones and checkouts are never deleted, only per's own copies in ~/.cache.
     """
     st = state()
-    h = st.host(None)
-    res = st.manifest.resolve(h)
+    h = st.host()
     failed: list[str] = []
     try:  # mise only lets go of a tool once no config asks for it
-        ours = [p for p in res.packages.values() if p.backend == "mise"]
+        ours = [p for p in st.manifest.on[h.name].values() if p.backend == "mise"]
         if mise.write(ours, dry_run=dry_run):
             click.echo(f"{'would write' if dry_run else 'wrote'} {mise.tools_file()}")
     except (mise.MiseError, OSError) as e:
         click.echo(f"error: {e}", err=True)
         failed.append("mise")
     tools = uv.installed()
-    unwanted, trouble = removal.find(st.manifest, h, res, tools)
+    unwanted, trouble = removal.find(st.manifest, h, tools)
     for i in trouble:
         click.echo(f"{i.kind}: {i.name}: {i.text}", err=True)
     if packages:
@@ -362,16 +358,13 @@ def cmd_adopt(state, names, set_name, dry_run):
     try:
         for name in names:
             text = adopt.add(m, text, adopt.find(m, name), set_name)
-            m = config.parse(text, st.manifest.path, st.hosts)  # also proves the result valid
+            m = config.parse(text, st.manifest.path, st.manifest.hosts_path)  # also proves the result valid
     except (config.ConfigError, mise.MiseError) as e:
         raise click.ClickException(str(e)) from None
     diff = difflib.unified_diff(old.splitlines(True), text.splitlines(True), str(path), str(path), n=1)
     click.echo("".join(diff), nl=False)
     if not dry_run:
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(text)
-        tmp.chmod(path.stat().st_mode)
-        tmp.replace(path)
+        teli.save(path, text, lambda _: None)  # it was checked above
         click.echo(f"changed {path}; share it with your other accounts, then run per install")
 
 
@@ -393,15 +386,13 @@ def cmd_on(state, selector, command):
     if command[0] not in REMOTE:
         raise click.ClickException(f"{command[0]}: only {', '.join(REMOTE)} can run on other hosts")
     st = state()
-    try:
-        found = st.hosts.select(st.hosts.selector(selector, "SELECTOR"))
-    except hosts.HostsError as e:
-        raise click.ClickException(str(e)) from None
+    found = st.select(selector)
     if not found:
         raise click.ClickException(f"no host matches {selector}")
     failed, offline = [], []
-    for h, code, out in fleet.run(found, list(command), st.digest(), st.hosts.get().name):
-        remote_down = code == fleet.SSH_FAILED and h.name != st.hosts.get().name
+    here = next((h.name for h in found if st.manifest.is_here(h)), None)
+    for h, code, out in fleet.run(found, list(command), st.digest(), here):
+        remote_down = code == fleet.SSH_FAILED and h.name != here
         if remote_down:
             offline.append(h.name)
         elif code:

@@ -30,7 +30,7 @@ def _git_ref(m: Manifest, name: str, url: str, rev: str | None) -> Found:
     for s in m.sources.values():
         if s.backend == "uv" and s.url and uv.same_repo(s.url.format(name=name, repo=repo)) == uv.same_repo(url):
             return Found(f"{s.name}:{name}", ({"repo": repo} if repo != name else {}) | table)
-    return Found(name, {"source": f"git+{url}"} | table)
+    return Found(name, {"requirement": f"git+{url}"} | table)
 
 
 def find(m: Manifest, name: str) -> Found:
@@ -58,7 +58,7 @@ def find(m: Manifest, name: str) -> Found:
         else:
             extras = f"[{','.join(sorted(tool.extras))}]" if tool.extras else ""
             literal = f"{tool.name}{extras}{tool.specifier}"
-            found = Found(f"pypi:{name}") if literal == tool.name else Found(tool.name, {"source": literal})
+            found = Found(f"pypi:{name}") if literal == tool.name else Found(tool.name, {"requirement": literal})
         if tool.extras and (tool.path or tool.git):
             found.table["extras"] = sorted(tool.extras)
         if tool.with_:
@@ -106,13 +106,15 @@ def _mise_table(v: str | dict) -> dict:
 
 def add(m: Manifest, text: str, found: Found, set_name: str) -> str:
     """The manifest's text with the package added to a set."""
-    set_name = set_name.removeprefix("@")
-    if set_name not in m.sets:
-        raise ConfigError(f"no set {set_name!r}; there are {', '.join(m.sets) or 'none'}")
+    doc = tomlkit.parse(text)
+    sets = doc.get("sets", {})
+    if set_name not in sets:
+        raise ConfigError(f"no set {set_name!r}; there are {', '.join(sets) or 'none'}")
     if found.name in m.packages:
         raise ConfigError(f"{found.name} is already in the manifest (see per why {found.name})")
-    doc = tomlkit.parse(text)
-    items = doc["sets"][set_name]
+    items = sets[set_name]
+    if isinstance(items, dict):  # [sets.NAME], with members among other keys
+        items = items.setdefault("members", tomlkit.array())
     if "\n" in items.as_string():
         items.add_line(found.ref, indent="    ")
     else:

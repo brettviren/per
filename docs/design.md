@@ -5,8 +5,9 @@ drives uv, mise, git and builds to get there.  It does not replace them.
 
 ## Principles
 
-- **One manifest for all hosts.** Hosts differ through tags and selectors
-  (dee's grammar), never through edited copies.
+- **One manifest for all hosts.** Hosts differ through tags, selectors and
+  overrides, never through edited copies.  The language is teli's, as in dee and
+  clones.
 - **A dev clone is used while it has work.** That is, while the clone at
   `~/dev/REPO` has modified tracked files, or commits on its current branch that
   no remote has.  Otherwise the package comes from its source.  The manifest
@@ -36,19 +37,30 @@ drives uv, mise, git and builds to get there.  It does not replace them.
 - The name stays `hosts.toml`: ssh set the precedent that a "host" is a name for
   an account somewhere, and selectors and dee already say host.
 
-`per/hosts.py` and `per/select.py` import nothing else from per.  They should
-become a small package of their own when dee starts to use the file.  With
-defaults, implied tags and finding the local account, the rules are now too many
-to keep the same in two copies, and clones and mygits could use it too.
+teli reads this file, by the same rules for every tool that uses it.
 
 ## Resolving a host
 
-1. Each `[[assign]]` whose `on` matches adds its `sets` and `packages`, less
-   its own `except`.
-2. Each matching `[[exclude]]` then removes packages.  It always wins.
+teli does this; see its docs/initial-design.md.
 
-Unknown tags, sets, sources, packages and keys are errors.  A config with only
-`[package]` tables (the old format) applies to every host.
+1. Each `[[assign]]` whose `on` matches adds its `packages`, less its own
+   `except`.  A set is a tag of packages, written by member.
+2. Each matching `[[exclude]]` then removes packages.  It always wins.
+3. Each matching `[[override]]` changes values of what is left.  Two that disagree
+   are an error.
+
+`per/config.py` declares the tables and their keys to teli, then turns the values
+of a package on a host into what its backend needs: urls, clone paths, and which
+keys go with which backend.
+
+Unknown tags, sets, sources, packages and keys are errors, except that a key of
+the hosts file only gets a warning: that file may reach an account before a tool
+that knows the key.
+
+**An account that is not in the hosts file is left alone.**  It gets nothing, but per
+refuses to act on that, as everything it had installed there would then be
+unwanted.  For the same reason a manifest that gives no package to any host is an
+error.
 
 ## Steps
 
@@ -57,8 +69,7 @@ Unknown tags, sets, sources, packages and keys are errors.  A config with only
 2. **Done:** the mise backend, below.
 3. **Done:** `status`, `adopt` and `per on SELECTOR COMMAND`, below.
 4. **Done:** the `git` and `build` backends, below.
-5. **On hold:** clones and dee keep their own host lists until there is a Python
-   package for `hosts.toml`.
+5. **Done:** clones, dee and per read `hosts.toml` through teli.
 
 ## mise
 

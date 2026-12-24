@@ -37,7 +37,7 @@ def world(env, monkeypatch):  # noqa: F811
 def manifest(env, packages, more=""):  # noqa: F811
     refs = ", ".join(f'"{p}"' for p in packages)
     (env / "per.toml").write_text(f'dev = "{env}/dev"\n[sources.mine]\nurl = "git+https://github.com/me/{{repo}}"\n'
-                                  f'[sets]\nall = [{refs}]\n[[assign]]\non = "*"\nsets = ["all"]\n{more}')
+                                  f'[sets]\nall = [{refs}]\n[[assign]]\non = "*"\npackages = ["all"]\n{more}')
 
 
 def ran(env, what):  # noqa: F811
@@ -169,3 +169,24 @@ def test_a_failed_uninstall_stays_unwanted(world):
 def test_remove_must_say_what_installed_it(world):
     manifest(world, ["mine:a"], '[[remove]]\non = "*"\npackages = ["markless"]\n')
     assert "say what installed it" in per(world, "list").output
+
+
+def test_unlisted_account_is_left_alone(world, monkeypatch):
+    """Nothing is meant for it, which must not make all that it has unwanted."""
+    manifest(world, ["mine:a", "mise:jq"])
+    assert per(world, "install").exit_code == 0
+    tools, log = (world / "mise" / "conf.d" / "per.toml").read_text(), (world / "log").read_text()
+    monkeypatch.setenv("PER_HOST", "stranger")
+    for command in (("install",), ("upgrade",), ("remove", "-y"), ("status",), ("list",)):
+        r = per(world, *command)
+        assert r.exit_code == 1 and "stranger" in r.output and "hosts.toml" in r.output, r.output
+    assert (world / "mise" / "conf.d" / "per.toml").read_text() == tools and (world / "log").read_text() == log
+    assert removal.ledger() == {"uv:a", "mise:jq"}
+
+
+def test_manifest_that_gives_nothing_is_refused(world):
+    manifest(world, ["mine:a"])
+    assert per(world, "install").exit_code == 0
+    (world / "per.toml").write_text('[package.a]\nrequirement = "a"\n')  # once meant "on every host"
+    r = per(world, "remove", "-y")
+    assert r.exit_code == 1 and "no package is given to any host" in r.output and removal.ledger() == {"uv:a"}

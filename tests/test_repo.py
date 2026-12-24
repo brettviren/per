@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from per import adopt, config, dev, hosts, repo
+from per import adopt, config, dev, repo
 
 from test_per import git
 from test_status import env, per  # noqa: F401
@@ -135,7 +135,7 @@ def test_build_follows_the_dev_clone(world):
     clone = world / "dev" / "prog"
     git(world, "clone", "-q", f"file://{world}/prog.git", str(clone))
     per(world, "install")
-    assert "cache" in repo.checkout(config.load(world / "per.toml", hosts.load(world / "hosts.toml")).packages["prog"]).as_posix()
+    assert "cache" in repo.checkout(config.load(world / "per.toml", world / "hosts.toml").packages["prog"]).as_posix()
     assert json.loads((world / "state/per/built/prog.json").read_text())["source"].startswith("file://")
 
     (clone / "prog").write_text("#!/bin/sh\necho mine\n")
@@ -187,7 +187,7 @@ def test_mistakes(world, ref, table, message):
 
 def test_adopt_from_cargo(world):
     manifest(world, "fork:prog")
-    m = config.load(world / "per.toml", hosts.load(world / "hosts.toml"))
+    m = config.load(world / "per.toml", world / "hosts.toml")
     (world / "cargo").mkdir()
     (world / "work" / "stage").mkdir()
     (world / "cargo" / ".crates2.json").write_text(json.dumps({"installs": {

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from per import config, dev, hosts, mise, uv
+from per import config, dev, mise, uv
 from per.__main__ import cli
 
 HOSTS = """
@@ -34,14 +34,14 @@ url = "https://github.com/me/{{repo}}"
 
 [sets]
 core = ["mine:per", "mise:aqua:x/y"]
-tools = ["@core", "mine:orgface", "mine:spider", "wormhole", "fork:markless"]
+apps = ["core", "mine:orgface", "mine:spider", "wormhole", "fork:markless"]
 
 [[assign]]
 on = "*"
-sets = ["core"]
+packages = ["core"]
 [[assign]]
 on = "home+seat"
-sets = ["tools"]
+packages = ["apps"]
 except = ["wormhole"]
 [[exclude]]
 on = "yobox"
@@ -52,7 +52,7 @@ repo = "org-cli-helper"
 extras = ["a", "b"]
 with = ["w"]
 [package.wormhole]
-source = "magic-wormhole"
+requirement = "magic-wormhole"
 """
 
 
@@ -66,31 +66,43 @@ def env(tmp_path, monkeypatch):
 
 
 def load(env, text=None):
-    hs = hosts.load(env / "hosts.toml")
-    return hs, config.parse(text or (env / "per.toml").read_text(), Path("per.toml"), hs)
+    return config.parse(text or (env / "per.toml").read_text(), Path("per.toml"), env / "hosts.toml")
 
 
 def per(env, *args):
     return CliRunner().invoke(cli, ["-c", str(env / "per.toml"), "--hosts", str(env / "hosts.toml"), *args])
 
 
-def names(env, host):
-    hs, m = load(env)
-    return set(m.resolve(hs.get(host)).packages)
+def names(env, host, more=""):
+    m = load(env, (env / "per.toml").read_text() + more)
+    return set(m.on[m.host(host).name])
 
 
-def test_resolve_per_host(env):
+def test_packages_per_host(env):
     assert names(env, "wcgpu0") == {"per", "aqua:x/y"}
     assert names(env, "haiku") == {"per", "aqua:x/y", "orgface", "spider", "markless"}
     assert names(env, "yo") == {"per", "aqua:x/y", "orgface", "markless"}
-    assert names(env, "stranger") == {"per", "aqua:x/y"}  # only "*"
+    with pytest.raises(config.ConfigError, match="hosts.toml: no host 'stranger'"):
+        names(env, "stranger")
 
 
 def test_except_is_local_to_its_assignment(env):
-    text = (env / "per.toml").read_text() + '\n[[assign]]\non = "haiku"\npackages = ["wormhole"]\n'
-    hs, m = load(env, text)
-    assert "wormhole" in m.resolve(hs.get("haiku")).packages
-    assert "wormhole" not in m.resolve(hs.get("yobox")).packages
+    more = '\n[[assign]]\non = "haiku"\npackages = ["wormhole"]\n'
+    assert "wormhole" in names(env, "haiku", more) and "wormhole" not in names(env, "yobox", more)
+
+
+def test_values_per_host(env):
+    m = load(env, (env / "per.toml").read_text() + """
+[[override]]
+on = "yobox"
+packages = ["orgface"]
+tag = "v1"
+extras = ["c"]
+with.add = ["x"]
+""")
+    a, b, plain = m.on["haiku"]["orgface"], m.on["yobox"]["orgface"], m.packages["orgface"]
+    assert a == plain and a.with_ == ("w",)
+    assert b.spec == "orgface[c] @ git+https://github.com/me/org-cli-helper@v1" and b.with_ == ("w", "x")
 
 
 def git(path, *args):
@@ -99,7 +111,7 @@ def git(path, *args):
 
 
 def test_dev_clone_is_used_while_it_has_work(env):
-    p = load(env)[1].packages["orgface"]
+    p = load(env).packages["orgface"]
     clone = env / "dev" / "org-cli-helper"
     clone.mkdir(parents=True)
     assert dev.look(p) is None  # a directory that is no git clone
@@ -129,47 +141,28 @@ def test_dev_clone_is_used_while_it_has_work(env):
 
 def test_tag(env):
     text = (env / "per.toml").read_text().replace('repo = "org-cli-helper"', 'repo = "org-cli-helper"\ntag = "rel/1"')
-    p = load(env, text)[1].packages["orgface"]
+    p = load(env, text).packages["orgface"]
     assert p.spec == "orgface[a,b] @ git+https://github.com/me/org-cli-helper@rel/1"
     assert p.dev.name == "org-cli-helper"
-    lit = load(env, '[package.a]\nsource = "git+https://h/me/a#subdirectory=x"\ntag = "v1"\n')[1].packages["a"]
+    lit = load(env, '[package.a]\non = "*"\nrequirement = "git+https://h/me/a#subdirectory=x"\ntag = "v1"\n').packages["a"]
     assert lit.spec == "git+https://h/me/a@v1#subdirectory=x"
 
 
-def test_tags_imply_tags_and_defaults(env):
-    hs, _ = load(env)
-    assert hs.get("haiku").tags == ["home", "seat", "x11", "gui"]
-    assert [h.name for h in hs.select(hs.selector("gui+!yobox", ""))] == ["haiku"]
-    assert hs.get("haiku").destination == "me@haiku" and hs.get("wcgpu0").destination == "me2@wcgpu0"
-
-
-def test_two_accounts_on_one_machine(env, monkeypatch):
+def test_hosts(env, monkeypatch):
+    m = load(env)
+    assert list(m.host().tags) == ["home", "seat", "x11", "gui"]
+    assert [h.name for h in m.select("gui+!yobox")] == ["haiku"]
+    assert m.host("haiku")["destination"] == "me@haiku" and m.host("wcgpu0")["destination"] == "me2@wcgpu0"
+    monkeypatch.setenv("TELI_HOST", "wcgpu0")
+    assert m.host().name == "haiku"  # $PER_HOST, as `per on` gives it, goes first
     monkeypatch.delenv("PER_HOST")
-    hs = hosts.parse({"hosts": {
-        "gpu": {"account": "a", "tags": ["x"]},
-        "gpu-b": {"hostname": "gpu.example.org", "account": "b"},
-        "any": {},
-    }}, Path("h"))
-    monkeypatch.setattr(hosts.socket, "gethostname", lambda: "gpu.example.org")
-    for login, name in (("a", "gpu"), ("b", "gpu-b")):
-        monkeypatch.setattr(hosts, "login_name", lambda: login)
-        assert hs.get().name == name
-    monkeypatch.setattr(hosts, "login_name", lambda: "c")
-    assert not hs.get().declared
-    monkeypatch.setattr(hosts.socket, "gethostname", lambda: "any")
-    assert hs.get().declared  # no account given fits any login
-    assert hs.get("gpu-b").destination == "b@gpu.example.org"
+    assert m.host().name == "wcgpu0" and m.is_here(m.host("wcgpu0")) and not m.is_here(m.host("yo"))
 
 
-@pytest.mark.parametrize("data, message", [
-    ({"tags": {"a": {"tags": ["b"]}, "b": {"tags": ["a"]}}}, "implies itself"),
-    ({"defaults": {"id": 1}}, "unknown keys"),
-    ({"hosts": {"a": {"account": "x"}, "b": {"hostname": "a", "account": "x"}}}, "same account"),
-    ({"hosts": {"a": {"tags": "x"}}}, "list of strings"),
-])
-def test_hosts_mistakes(data, message):
-    with pytest.raises(hosts.HostsError, match=message):
-        hosts.parse(data, Path("h"))
+def test_unknown_key_of_a_host_is_a_warning(env):
+    (env / "hosts.toml").write_text(HOSTS + 'colour = "red"\n')
+    r = per(env, "hosts")
+    assert r.exit_code == 0 and "colour" in r.output and "yobox" in r.output
 
 
 def test_mise_file(env):
@@ -178,7 +171,7 @@ def test_mise_file(env):
 all = ["mise:fzf", "mise:github:me/x", "ytd", "mise:jq"]
 [[assign]]
 on = "*"
-sets = ["all"]
+packages = ["all"]
 except = ["github:me/x"]
 [package.ytd]
 source = "mise"
@@ -190,8 +183,7 @@ version = "1.7"
     path = mise.tools_file()
     assert "would write" in per(env, "install", "-n").output and not path.exists()
 
-    m = load(env, text)[1]
-    pkgs = list(m.resolve(hosts.Host("h")).packages.values())
+    pkgs = list(load(env, text).on["haiku"].values())
     assert mise.write(pkgs) and not mise.write(pkgs)
     want = {"fzf": "latest", "jq": "1.7", "ytd": {"version": "latest", "rename_exe": "ytd"}}
     assert mise._tools(path) == want == mise.wanted(pkgs)
@@ -218,25 +210,45 @@ def test_repo_name(url, name):
     assert config.repo_name(url) == name
 
 
-def test_old_config_applies_everywhere(env):
-    text = '[package.a]\nsource = "git+https://github.com/me/b"\n[package.beets]\nsource = "beets[x]"\nwith = ["y"]\n'
-    hs, m = load(env, text)
-    got = m.resolve(hs.get("wcgpu0")).packages
-    assert got["a"].spec == "git+https://github.com/me/b" and got["a"].dev.name == "b"
-    assert uv.install_command(got["beets"]) == ["uv", "tool", "install", "--with=y", "beets[x]"]
+def test_packages_without_sets(env):
+    text = '[package.a]\non = "*"\nrequirement = "git+https://github.com/me/b"\n' \
+           '[package.beets]\non = "work"\nrequirement = "beets[x]"\nwith = ["y"]\n'
+    m = load(env, text)
+    assert m.on["haiku"]["a"].spec == "git+https://github.com/me/b" and m.on["haiku"]["a"].dev.name == "b"
+    assert uv.install_command(m.on["wcgpu0"]["beets"]) == ["uv", "tool", "install", "--with=y", "beets[x]"]
+    assert "beets" not in m.on["haiku"]
+
+
+@pytest.mark.parametrize("text, message", [
+    ('[package.a]\nsource = "git+https://github.com/me/b"\n', "source"),
+    ('[package.a]\nrequirement = "a"\n[sets]\nall = ["a"]\n[[assign]]\non = "*"\nsets = ["all"]\n', "needs packages"),
+    ('[package.a]\nrequirement = "a"\n[sets]\nx = ["a"]\nall = ["@x"]\n[[assign]]\non = "*"\npackages = ["all"]\n', "@x"),
+    ('[package.a]\nrequirement = "a"\n', "no package is given to any host"),
+])
+def test_older_format_is_an_error(env, text, message):
+    with pytest.raises(config.ConfigError) as e:
+        load(env, text)
+    assert message in str(e.value)
 
 
 @pytest.mark.parametrize("extra, message", [
-    ('[[exclude]]\non = "saet"\npackages = ["per"]', "saet: not a host or tag"),
-    ('[[exclude]]\non = "*"\npackages = ["pre"]', "pre: no such package"),
-    ('[[assign]]\non = "*"\nsets = ["core"]\nexcept = ["nope"]', "nope: no such package"),
-    ('[[assign]]\non = "*"\nsets = ["nope"]', "no such set @nope"),
-    ('[[assign]]\non = "*"\npackages = ["mine:markless"]', "comes from both"),
-    ('[[assign]]\non = "*"\npackages = ["mien:x"]', "no source named 'mien'"),
+    ('[[exclude]]\non = "saet"\npackages = ["per"]', "saet: not a name or tag in hosts"),
+    ('[[exclude]]\non = "*"\npackages = ["pre"]', "pre: no such name"),
+    ('[[assign]]\non = "*"\npackages = ["core"]\nexcept = ["nope"]', "nope: no such name"),
+    ('[[assign]]\non = "*"\npackages = ["mine:markless"]', "but source is 'fork'"),
+    ('[[assign]]\non = "*"\npackages = ["mien:x"]', "no 'mien' in sources"),
     ('[package.markless]\nextras = ["x"]', "extras is for the uv backend"),
     ('[package.per]\nversion = "1"', "version is for the mise backend"),
-    ('[package.wormhole2]\nsource = "x"\ntag = "1"', "tag needs a git source"),
-    ('[package.per]\nsorce = "x"', "unknown keys ['sorce']"),
+    ('[package.wormhole2]\nrequirement = "x"\ntag = "1"', "tag needs a git source"),
+    ('[package.wormhole2]\nrepo = "x"', "needs a source"),
+    ('[package.per]\nrequirement = "x"', "needs a source, here or as SOURCE:per in a set, or else"),
+    ('[package.per]\nsorce = "x"', "unknown keys sorce"),
+    ('[package.per]\ndev = 3', "dev must be a path, true or false"),
+    ('[sources.s]\nurl = "x/{nme}"\n[package.p]\nsource = "s"', "no {nme} here"),
+    ('[sources.s]\nbackend = "git"', "the git backend needs a url"),
+    ('[[override]]\non = "yobox"\npackages = ["per"]\nversion = "1"', "version is for the mise backend"),
+    ('[[remove]]\non = "*"\npackages = ["herbie"]', "say what installed it"),
+    ('[[remove]]\non = "saet"\npackages = ["uv:herbie"]', "saet: not a name or tag in hosts"),
 ])
 def test_mistakes(env, extra, message):
     with pytest.raises(config.ConfigError) as e:
@@ -245,16 +257,17 @@ def test_mistakes(env, extra, message):
 
 
 def test_set_cycle(env):
-    with pytest.raises(config.ConfigError, match="includes itself"):
-        load(env, '[sets]\na = ["@b"]\nb = ["@a"]\n')
+    with pytest.raises(config.ConfigError, match="implies itself"):
+        load(env, '[sets]\na = ["b"]\nb = ["a"]\n')
 
 
 def test_why(env):
     out = per(env, "why", "spider", "-H", "yobox").output
-    assert "spider: no, on yobox" in out
-    assert 'assign #2 on "home+seat" > @tools' in out and 'excluded by exclude #1 on "yobox"' in out
-    assert "nothing assigns it" in per(env, "why", "mine:spider", "-H", "wcgpu0").output
-    assert "excepted" in per(env, "why", "wormhole").output
+    assert "spider at on=yobox: absent" in out
+    assert "assign #2" in out and "> apps" in out and "excluded by" in out and "exclude #1" in out
+    assert "repo = 'org-cli-helper'" in per(env, "why", "orgface").output
+    assert "nothing gives it" in per(env, "why", "mine:spider", "-H", "wcgpu0").output
+    assert "excepts it" in per(env, "why", "wormhole").output
 
 
 def test_commands(env):
@@ -279,5 +292,6 @@ def test_one_failure_does_not_stop_the_rest(env, monkeypatch):
 
 def test_examples_load():
     root = Path(__file__).parent.parent / "examples"
-    hs = hosts.load(root / "hosts.toml")
-    assert hs.hosts and config.load(root / "config.toml", hs).packages
+    m = config.load(root / "config.toml", root / "hosts.toml")
+    assert m.packages and all(m.on.values()) and not m.model.warnings
+    assert "wget-spider" in m.on["hokum"] and "wget-spider" not in m.on["yobox"]

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from per import dev, mise, repo, uv
-from per.config import Manifest, Package, Resolved
+from per.config import Manifest, Package
 
 
 @dataclass(frozen=True)
@@ -137,7 +137,7 @@ def cargo_installed() -> dict[str, str]:
         return {}
 
 
-def untracked(m: Manifest, res: Resolved, tools: dict[str, uv.Tool], skip: set[str] = frozenset()) -> tuple[list[Issue], dict[str, list[str]]]:
+def untracked(m: Manifest, wanted: dict[str, Package], tools: dict[str, uv.Tool], skip: set[str] = frozenset()) -> tuple[list[Issue], dict[str, list[str]]]:
     """Installed things the manifest does not give this host: known ones, and by installer the rest.
 
     ``skip`` holds those already dealt with, as uv:NAME and so on.
@@ -150,7 +150,7 @@ def untracked(m: Manifest, res: Resolved, tools: dict[str, uv.Tool], skip: set[s
         if f"uv:{name}" in skip:
             continue
         if name in in_uv:
-            if in_uv[name] not in res.packages:
+            if in_uv[name] not in wanted:
                 extra.append(Issue("extra", in_uv[name], "installed by uv, but not meant for this host"))
         elif name in ends:
             extra.append(Issue("extra", name, "installed by uv, but the manifest gets it another way"))
@@ -160,13 +160,13 @@ def untracked(m: Manifest, res: Resolved, tools: dict[str, uv.Tool], skip: set[s
         for name in sorted(mise.adhoc()):
             if name not in in_mise:
                 unknown["mise"].append(name)
-            elif in_mise[name] not in res.packages:
+            elif in_mise[name] not in wanted:
                 extra.append(Issue("extra", in_mise[name], "in mise's own config, but not meant for this host"))
     except mise.MiseError as e:
         extra.append(Issue("unknown", "mise", str(e)))
     built = {n for n, p in m.packages.items() if p.backend == "build"}
     for name in cargo_installed():
-        if name in built and name in res.packages or {f"cargo:{name}", f"build:{name}"} & skip:
+        if name in built and name in wanted or {f"cargo:{name}", f"build:{name}"} & skip:
             continue
         if name in ends:
             extra.append(Issue("extra", name, "installed by cargo, but the manifest gets it another way"))

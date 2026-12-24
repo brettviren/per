@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from per import adopt, config, dev, fleet, hosts, mise, status, uv
+from per import adopt, config, dev, fleet, mise, status, uv
 from per.__main__ import cli
 
 from test_per import git
@@ -23,11 +23,11 @@ all = [
 other = ["mine:elsewhere"]
 [[assign]]
 on = "*"
-sets = ["all"]
+packages = ["all"]
 
 # about wormhole
 [package.wormhole]
-source = "wormhole[x]"
+requirement = "wormhole[x]"
 with = ["y>=1", "git+https://github.com/Me/z.git"]
 """
 
@@ -183,12 +183,12 @@ def test_adopt(env):
     assert r.exit_code == 0, r.output
     text = (env / "per.toml").read_text()
     assert "# top comment" in text and '"mine:a",  # the first' in text and "# about wormhole" in text
-    m = config.load(env / "per.toml", hosts.load(env / "hosts.toml"))
+    m = config.load(env / "per.toml", env / "hosts.toml")
     assert m.packages["b"].spec == "b[q] @ git+https://github.com/me/b"
     assert m.packages["c"].spec == "c>=2" and m.packages["d"].source == "pypi"
     assert m.packages["e"].git == ("https://github.com/me/e-repo", None) and m.packages["e"].source == "mine"
     assert m.packages["aqua:x/y"].version == "1" and m.packages["gum"].version == "latest"
-    assert "new" in m.resolve(hosts.Host("h")).packages
+    assert "new" in m.on["h"]
     # what was adopted now matches what is installed
     assert uv.mismatch(uv.installed()["b"], m.packages["b"], None) is None
     assert uv.mismatch(uv.installed()["c"], m.packages["c"], None) is None
@@ -236,3 +236,10 @@ def test_on_reports_failures(env, monkeypatch):
 def test_a_different_manifest_is_noticed(env, monkeypatch):
     monkeypatch.setenv(fleet.ENV_DIGEST, "other")
     assert "not the one where you ran per" in per(env, "list").output
+
+
+def test_adopt_into_a_set_with_values(env):
+    text = (env / "per.toml").read_text().replace('other = ["mine:elsewhere"]\n', "") + '[sets.other]\nwith = ["w"]\n'
+    (env / "per.toml").write_text(text)
+    assert per(env, "adopt", "mine:q", "--set", "other").exit_code == 0
+    assert config.load(env / "per.toml", env / "hosts.toml").packages["q"].with_ == ("w",)

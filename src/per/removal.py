@@ -18,9 +18,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
+from teli import Entity
+
 from per import mise, repo, status, uv
-from per.config import Manifest, Package, Resolved
-from per.hosts import Host
+from per.config import Manifest, Package
 
 
 def ledger_file() -> Path:
@@ -77,10 +78,11 @@ def _built() -> dict[str, list[Path]]:
     return out
 
 
-def find(m: Manifest, host: Host, res: Resolved, tools: dict[str, uv.Tool]) -> tuple[list[Unwanted], list[status.Issue]]:
+def find(m: Manifest, host: Entity, tools: dict[str, uv.Tool]) -> tuple[list[Unwanted], list[status.Issue]]:
     """What to remove here, and trouble with finding out."""
-    wanted = {key(p) for p in res.packages.values()}
-    wanted |= {f"cargo:{p.name}" for p in res.packages.values() if p.backend == "build"}
+    pkgs = m.on[host.name].values()
+    wanted = {key(p) for p in pkgs}
+    wanted |= {f"cargo:{p.name}" for p in pkgs if p.backend == "build"}
     dropped = "per installed it, but the manifest no longer gives it to this host"
     why = {k: dropped for k in ledger() - wanted}
     issues = []
