@@ -75,6 +75,10 @@ It also adds lines to a =.bwrap-cwd= file there, so that ~bwrap-cwd~ lets the
 packages write to their =~/.config/NAME= directories.  One that does not exist is
 left out until it does.  Other lines in the file are kept.
 
+The clones are also listed in a =.mrconfig= file there, for [[https://myrepos.branchable.com/][myrepos]]: =mr status= or
+=mr update= in that directory acts on all of them, and =mr checkout= makes any that
+are missing.  Sections already in the file are kept as they are.
+
 per itself only installs from the clones in =~/dev/=, or where =dev= says.
 
 * Checkouts and forks

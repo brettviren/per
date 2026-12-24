@@ -400,14 +400,15 @@ def cmd_dev(state, names, directory, dry_run):
     kept as it is, and a package with no known git repository is skipped.
 
     A .bwrap-cwd file beside the clones lets the packages write to their
-    ~/.config/NAME directories, those that exist, in the bwrap-cwd sandbox.
+    ~/.config/NAME directories, those that exist, in the bwrap-cwd sandbox.  A
+    .mrconfig file lists the clones for mr (myrepos).
     """
     st = state()
     try:
         pkgs = {p.name: p for name in names for p in st.manifest.find_packages(name)}
     except config.ConfigError as e:
         raise click.ClickException(str(e)) from None
-    cloned, failed = [], []
+    cloned, failed, urls = [], [], {}
     for p in pkgs.values():
         if not p.git:
             click.echo(f"{p.name}: skipped, as no git repository is known for it", err=True)
@@ -416,13 +417,17 @@ def cmd_dev(state, names, directory, dry_run):
         try:
             repo.sync_git(dataclasses.replace(p, git=(url, None), path=directory / config.repo_name(url)), False, dry_run)
             cloned.append(p.name)
+            urls[config.repo_name(url)] = url
         except (OSError, RuntimeError) as e:
             click.echo(f"error: {p.name}: {e}", err=True)
             failed.append(p.name)
     if cloned and dry_run:
         click.echo(f"would add {', '.join(cloned)} to {directory / '.bwrap-cwd'}")
-    elif cloned and (file := dev.write_sandbox(directory, cloned)):
-        click.echo(f"wrote {file}")
+        click.echo(f"would add {', '.join(urls)} to {directory / '.mrconfig'}")
+    elif cloned:
+        for file in (dev.write_sandbox(directory, cloned), dev.write_myrepos(directory, urls)):
+            if file:
+                click.echo(f"wrote {file}")
     finish(failed)
 
 

@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 
 import pytest
@@ -227,13 +228,37 @@ tag = "v1"
     text = file.read_text()
     assert "~/.config/prog" in text and "gone" not in text and "plain" not in text
 
+    mr = (ws / ".mrconfig").read_text()
+    assert mr == f"[prog]\ncheckout = git clone 'file://{world}/prog.git' 'prog'\n"
+
     (ws / "prog" / "prog").write_text("mine")
     r = per(world, "dev", "-d", str(ws), "mine:prog")
     assert r.exit_code == 0 and "is there" in r.output and "wrote" not in r.output
+    assert (ws / ".mrconfig").read_text() == mr
     assert file.read_text() == text and (ws / "prog" / "prog").read_text() == "mine"
 
     git(ws / "prog", "remote", "set-url", "origin", "https://example.org/other")
     assert "should be from" in per(world, "dev", "-d", str(ws), "prog").output
+
+
+def test_dev_myrepos_file(tmp_path):
+    file = tmp_path / ".mrconfig"
+    mine = "[DEFAULT]\njobs = 2\n\n[a]\ncheckout = git clone mine a\nskip = lazy"
+    file.write_text(mine)
+    assert dev.write_myrepos(tmp_path, {"a": "url/a", "b": "url/b"}) == file
+    assert file.read_text() == mine + "\n\n[b]\ncheckout = git clone 'url/b' 'b'\n"
+    assert dev.write_myrepos(tmp_path, {"a": "url/a", "b": "url/b"}) is None
+
+
+@pytest.mark.skipif(not shutil.which("mr"), reason="needs mr")
+def test_mr_reads_dev_file(world, monkeypatch):
+    """Without being listed in ~/.mrtrust."""
+    ws = world / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("HOME", str(world))
+    dev.write_myrepos(ws, {"prog": f"file://{world}/prog.git"})
+    r = subprocess.run(["mr", "checkout"], cwd=ws, capture_output=True, text=True)
+    assert r.returncode == 0 and (ws / "prog" / ".git").exists(), r.stdout + r.stderr
 
 
 def test_dev_sandbox_file(tmp_path, monkeypatch):

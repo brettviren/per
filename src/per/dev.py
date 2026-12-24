@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 import subprocess
 import time
@@ -103,6 +104,29 @@ def write_sandbox(directory: Path, names: list[str]) -> Path | None:
         return None
     file.write_text(old + ("\n" if old and not old.endswith("\n") else "") + "\n".join(new) + "\n")
     return file
+
+
+def write_myrepos(directory: Path, clones: dict[str, str]) -> Path | None:
+    """List the clones, as directory name to URL, in the .mrconfig that mr reads in ``directory`` or below.
+
+    This only adds sections, as I may have written or changed others.  Returns
+    the file, if it changed.
+    """
+    file = directory / ".mrconfig"
+    old = file.read_text() if file.exists() else ""
+    have = {line.strip()[1:-1].strip().rstrip("/") for line in old.splitlines() if re.fullmatch(r"\[.*\]\s*", line)}
+    new = [f"[{name}]\ncheckout = git clone {_quote(url)} {_quote(name)}\n"
+           for name, url in clones.items() if name not in have]
+    if not new:
+        return None
+    gap = "" if not old else "\n" if old.endswith("\n") else "\n\n"
+    file.write_text(old + gap + "\n".join(new))
+    return file
+
+
+def _quote(word: str) -> str:
+    """As `mr register` does, always quoted."""
+    return "'" + word.replace("'", "'\\''") + "'"
 
 
 def since_release(path: Path) -> str:
