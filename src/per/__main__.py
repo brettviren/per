@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import hashlib
 import os
@@ -15,6 +16,7 @@ import teli
 from per import config, dev, fleet, mise, removal, repo, status, uv
 from per.completers import (
     complete_adoptable,
+    complete_clonable,
     complete_command,
     complete_host,
     complete_known,
@@ -382,6 +384,46 @@ def cmd_adopt(state, names, set_name, dry_run):
     if not dry_run:
         teli.save(path, text, lambda _: None)  # it was checked above
         click.echo(f"changed {path}; share it with your other accounts, then run per install")
+
+
+@cli.command("dev")
+@click.argument("names", nargs=-1, required=True, metavar="NAME...", shell_complete=complete_clonable)
+@click.option("-d", "--directory", type=click.Path(file_okay=False, path_type=Path), default=".",
+              help="Where to put the clones [the current directory].")
+@dry_option
+@click.pass_obj
+def cmd_dev(state, names, directory, dry_run):
+    """Clone the repositories of packages, to work on them together.
+
+    NAME is a package, or a set for all the packages in it.  Each clone is on the
+    default branch, whatever tag the manifest gives.  One that is already there is
+    kept as it is, and a package with no known git repository is skipped.
+
+    A .bwrap-cwd file beside the clones lets the packages write to their
+    ~/.config/NAME directories, those that exist, in the bwrap-cwd sandbox.
+    """
+    st = state()
+    try:
+        pkgs = {p.name: p for name in names for p in st.manifest.find_packages(name)}
+    except config.ConfigError as e:
+        raise click.ClickException(str(e)) from None
+    cloned, failed = [], []
+    for p in pkgs.values():
+        if not p.git:
+            click.echo(f"{p.name}: skipped, as no git repository is known for it", err=True)
+            continue
+        url = p.git[0]
+        try:
+            repo.sync_git(dataclasses.replace(p, git=(url, None), path=directory / config.repo_name(url)), False, dry_run)
+            cloned.append(p.name)
+        except (OSError, RuntimeError) as e:
+            click.echo(f"error: {p.name}: {e}", err=True)
+            failed.append(p.name)
+    if cloned and dry_run:
+        click.echo(f"would add {', '.join(cloned)} to {directory / '.bwrap-cwd'}")
+    elif cloned and (file := dev.write_sandbox(directory, cloned)):
+        click.echo(f"wrote {file}")
+    finish(failed)
 
 
 @cli.command("on", context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})

@@ -31,6 +31,7 @@ per upgrade [-n]            # upgrade it
 per status                  # what differs, is outdated, stale or not in the manifest
 per remove [-n]             # uninstall what is no longer wanted, after asking
 per adopt NAME --set SET    # add something installed here to the manifest
+per dev [-d DIR] NAME...    # clone packages, or sets of them, to work on
 per on 'work+!wcgpu0' status   # run a command on other hosts, over ssh
 #+end_example
 
@@ -63,6 +64,18 @@ change a clone, after pushing it, and before removing it.
 =per status= nags about clones left alone for a week (=nag_days= in the
 manifest).  =per status --stale= shows only those, needs no network and is silent
 if there are none, so it suits a shell startup file or a timer.
+
+** A workspace
+
+=per dev -d ~/work/dates timeless titome= clones the repositories of those packages
+into one directory, by default the current one.  A name can also be a set.  Packages
+with no known git repository, such as those from PyPI or mise, are skipped.
+
+It also adds lines to a =.bwrap-cwd= file there, so that ~bwrap-cwd~ lets the
+packages write to their =~/.config/NAME= directories.  One that does not exist is
+left out until it does.  Other lines in the file are kept.
+
+per itself only installs from the clones in =~/dev/=, or where =dev= says.
 
 * Checkouts and forks
 

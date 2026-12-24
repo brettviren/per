@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 
 import pytest
 
@@ -196,3 +197,54 @@ def test_adopt_from_cargo(world):
     assert adopt.find(m, "tool") == adopt.Found("fork:tool", {"repo": "prog"})
     with pytest.raises(config.ConfigError, match="mise:cargo:crate"):
         adopt.find(m, "crate")
+
+
+def test_dev(world):
+    (world / "per.toml").write_text(f"""
+[sources.mine]
+url = "git+file://{world}/{{repo}}"
+[sets]
+all = ["some", "pypi:plain", "mise:aqua:x/y"]
+some = ["mine:prog", "mine:gone"]
+[[assign]]
+on = "*"
+packages = ["all"]
+[package.prog]
+repo = "prog.git"
+tag = "v1"
+""")
+    ws = world / "ws"
+    r = per(world, "dev", "-d", str(ws), "-n", "all")
+    assert r.exit_code == 0 and "git clone" in r.output and not ws.exists()
+    r = per(world, "dev", "-d", str(ws), "prog", "nope")
+    assert r.exit_code == 1 and "nope: not a name or tag in packages" in r.output and not ws.exists()
+
+    r = per(world, "dev", "-d", str(ws), "all")
+    assert r.exit_code == 1 and "failed: gone\n" in r.output
+    assert "plain: skipped" in r.output and "aqua:x/y: skipped" in r.output
+    assert dev.git(ws / "prog", "branch", "--show-current").strip() == "main"  # the tag is for installing
+    file = ws / ".bwrap-cwd"
+    text = file.read_text()
+    assert "~/.config/prog" in text and "gone" not in text and "plain" not in text
+
+    (ws / "prog" / "prog").write_text("mine")
+    r = per(world, "dev", "-d", str(ws), "mine:prog")
+    assert r.exit_code == 0 and "is there" in r.output and "wrote" not in r.output
+    assert file.read_text() == text and (ws / "prog" / "prog").read_text() == "mine"
+
+    git(ws / "prog", "remote", "set-url", "origin", "https://example.org/other")
+    assert "should be from" in per(world, "dev", "-d", str(ws), "prog").output
+
+
+def test_dev_sandbox_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".config" / "a").mkdir(parents=True)
+    file = tmp_path / ".bwrap-cwd"
+    file.write_text("BWRAP_RW+=( /mine )")
+    assert dev.write_sandbox(tmp_path, ["a"]) == file
+    assert dev.write_sandbox(tmp_path, ["a", "b c"]) == file
+    assert dev.write_sandbox(tmp_path, ["a"]) is None
+    # as bwrap-cwd does; b has no directory, and that must not stop it
+    script = 'set -euo pipefail; BWRAP_RW=(); source "$1"; printf "%s\\n" "${BWRAP_RW[@]}"'
+    out = subprocess.run(["bash", "-c", script, "-", str(file)], capture_output=True, text=True, check=True).stdout
+    assert out.split() == ["/mine", f"{tmp_path}/.config/a"]

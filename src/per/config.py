@@ -122,6 +122,16 @@ class Manifest:
         except TeliError as e:
             raise ConfigError(str(e)) from None
 
+    def find_packages(self, name: str) -> list[Package]:
+        """The package of that name, or those in a set (or selector of them), with this host's values if it has any."""
+        ref = name if name in self.packages else package_name(name)
+        try:
+            found = [ref] if ref in self.packages else [e.name for e in self.model.select("packages", name)]
+        except TeliError as e:
+            raise ConfigError(f"{self.path}: {e}") from None
+        here = next((self.on[h.name] for h in self.model.entities("hosts") if self.is_here(h)), {})
+        return [here.get(n, self.packages[n]) for n in found]
+
     def removals(self, host: Entity) -> dict[str, str]:
         """What [[remove]] says to uninstall from a host, as uv:NAME and so on, and where."""
         return {item: where for where, hosts, items in self.removes if host.name in hosts for item in items}

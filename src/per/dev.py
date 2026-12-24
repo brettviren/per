@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 import time
 from dataclasses import dataclass
@@ -85,6 +86,23 @@ def look_at(path: Path) -> Clone:
 def in_use(pkg: Package) -> Clone | None:
     clone = look(pkg)
     return clone if clone and clone.in_use else None
+
+
+def write_sandbox(directory: Path, names: list[str]) -> Path | None:
+    """Have bwrap-cwd let the packages write their ~/.config/NAME when run in ``directory`` or below.
+
+    This only adds lines to .bwrap-cwd, as I may have written others.  bwrap can
+    not bind what does not exist, so each line looks when it is run.  Returns the
+    file, if it changed.
+    """
+    file = directory / ".bwrap-cwd"
+    old = file.read_text() if file.exists() else ""
+    dirs = [f"~/.config/{shlex.quote(n)}" for n in names]
+    lines = [f"if [[ -d {d} ]]; then BWRAP_RW+=( {d} ); fi  # per dev" for d in dirs]
+    if not (new := [line for line in lines if line not in old.splitlines()]):
+        return None
+    file.write_text(old + ("\n" if old and not old.endswith("\n") else "") + "\n".join(new) + "\n")
+    return file
 
 
 def since_release(path: Path) -> str:

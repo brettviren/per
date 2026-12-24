@@ -367,6 +367,11 @@ def test_complete_selector(env):
     assert values(env, "on work,ha") == ["work,haiku"]
 
 
+def test_complete_dev(env):
+    assert values(env, "dev ") == ["apps", "core", "markless", "orgface", "per", "spider"]
+    assert complete(env, "dev -d ") == ["dir,"]
+
+
 def test_complete_remote_command(env):
     assert values(env, "on home ")[:2] == ["install", "list"] and "adopt" not in values(env, "on home ")
     assert values(env, "on work install ") == ["aqua:x/y", "per"]

@@ -69,6 +69,14 @@ def complete_known(v: View, ctx, incomplete):
 
 
 @completer
+def complete_clonable(v: View, ctx, incomplete):
+    """Packages with a git repository, and sets that hold any."""
+    found = {n: f"{p.backend} {p.spec}" for n, p in v.manifest.packages.items() if p.git}
+    sets = {s for e in v.manifest.model.entities("packages") if e.name in found for s in e.tags}
+    return [*((s, "set") for s in sets), *found.items()]
+
+
+@completer
 def complete_unwanted(v: View, ctx, incomplete):
     """What `per remove` would remove.  Of another host, only [[remove]] is known here."""
     if v.remote is not None:
