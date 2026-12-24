@@ -34,6 +34,18 @@ per adopt NAME --set SET    # add something installed here to the manifest
 per on 'work+!wcgpu0' status   # run a command on other hosts, over ssh
 #+end_example
 
+* Shell completion
+
+#+begin_example
+per completions             # print code for the current shell
+per completions -s fish     # or for bash, zsh
+per completions -i          # install it where bash or fish finds it
+per completions -s zsh -o ~/.zfunc/_per
+#+end_example
+
+For zsh, put ~fpath+=~/.zfunc~ before =compinit= in =~/.zshrc=.  An existing file is
+only overwritten with =-f/--force=.
+
 * Dev clones
 
 A package whose repository is cloned in =~/dev/= is installed from there,

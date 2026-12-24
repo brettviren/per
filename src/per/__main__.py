@@ -13,6 +13,7 @@ import click
 import teli
 
 from per import config, dev, fleet, mise, removal, repo, status, uv
+from per.completions import add_completions
 
 
 class State:
@@ -65,6 +66,9 @@ dry_option = click.option("-n", "--dry-run", is_flag=True, help="Only show the c
 def cli(ctx, config_path, hosts_path):
     """Keep the packages on each of my accounts as one manifest says."""
     ctx.obj = lambda: State(config_path, hosts_path)  # so -h works with a broken config
+
+
+add_completions(cli, "per")
 
 
 def table(rows: list[tuple[str, ...]]) -> None:
