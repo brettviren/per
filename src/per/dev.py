@@ -89,6 +89,15 @@ def in_use(pkg: Package) -> Clone | None:
     return clone if clone and clone.in_use else None
 
 
+def ssh_url(url: str) -> str:
+    """The ssh form of an http(s) URL, to push without a password.  Any other is kept.
+
+    So is one with a port, as that tells nothing of ssh's.
+    """
+    m = re.fullmatch(r"https?://(?:[^@/]+@)?([^:/]+)/(.+?)(?:\.git)?/?", url)
+    return f"git@{m[1]}:{m[2]}.git" if m else url
+
+
 def write_sandbox(directory: Path, names: list[str]) -> Path | None:
     """Have bwrap-cwd let the packages write their ~/.config/NAME when run in ``directory`` or below.
 

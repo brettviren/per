@@ -241,6 +241,30 @@ tag = "v1"
     assert "should be from" in per(world, "dev", "-d", str(ws), "prog").output
 
 
+@pytest.mark.parametrize("url, ssh", [
+    ("https://github.com/me/prog", "git@github.com:me/prog.git"),
+    ("https://me@github.com/me/prog.git/", "git@github.com:me/prog.git"),
+    ("https://git.example.org:3000/me/prog", None),
+    ("gogs@git.example.org:me/prog.git", None),
+    ("ssh://git@git.example.org:22/me/prog", None),
+    ("file:///srv/prog.git", None),
+])
+def test_dev_ssh_url(url, ssh):
+    assert dev.ssh_url(url) == (ssh or url)
+
+
+def test_dev_clones_with_ssh(world):
+    (world / "per.toml").write_text('''
+[sources.mine]
+url = "git+https://github.com/me/{repo}"
+[[assign]]
+on = "*"
+packages = ["mine:prog"]
+''')
+    r = per(world, "dev", "-n", "-d", str(world / "ws"), "prog")
+    assert f"git clone git@github.com:me/prog.git {world}/ws/prog" in r.output
+
+
 def test_dev_myrepos_file(tmp_path):
     file = tmp_path / ".mrconfig"
     mine = "[DEFAULT]\njobs = 2\n\n[a]\ncheckout = git clone mine a\nskip = lazy"

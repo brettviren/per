@@ -396,8 +396,8 @@ def cmd_dev(state, names, directory, dry_run):
     """Clone the repositories of packages, to work on them together.
 
     NAME is a package, or a set for all the packages in it.  Each clone is on the
-    default branch, whatever tag the manifest gives.  One that is already there is
-    kept as it is, and a package with no known git repository is skipped.
+    default branch, whatever tag the manifest gives, and from the ssh form of an
+    https URL, so that it can push.  One that is already there is kept as it is, and a package with no known git repository is skipped.
 
     A .bwrap-cwd file beside the clones lets the packages write to their
     ~/.config/NAME directories, those that exist, in the bwrap-cwd sandbox.  A
@@ -413,7 +413,7 @@ def cmd_dev(state, names, directory, dry_run):
         if not p.git:
             click.echo(f"{p.name}: skipped, as no git repository is known for it", err=True)
             continue
-        url = p.git[0]
+        url = dev.ssh_url(p.git[0])
         try:
             repo.sync_git(dataclasses.replace(p, git=(url, None), path=directory / config.repo_name(url)), False, dry_run)
             cloned.append(p.name)

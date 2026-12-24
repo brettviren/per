@@ -69,7 +69,8 @@ if there are none, so it suits a shell startup file or a timer.
 
 =per dev -d ~/work/dates timeless titome= clones the repositories of those packages
 into one directory, by default the current one.  A name can also be a set.  Packages
-with no known git repository, such as those from PyPI or mise, are skipped.
+with no known git repository, such as those from PyPI or mise, are skipped.  An https
+URL in the manifest is cloned as =git@HOST:PATH.git=, to push with an ssh key.
 
 It also adds lines to a =.bwrap-cwd= file there, so that ~bwrap-cwd~ lets the
 packages write to their =~/.config/NAME= directories.  One that does not exist is
