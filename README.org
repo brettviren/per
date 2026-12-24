@@ -46,6 +46,11 @@ per completions -s zsh -o ~/.zfunc/_per
 For zsh, put ~fpath+=~/.zfunc~ before =compinit= in =~/.zshrc=.  An existing file is
 only overwritten with =-f/--force=.
 
+Besides commands and options, this completes packages, hosts, tags in selectors,
+sets, and what =per remove= and =per adopt= can act on.  They are looked up at each
+TAB, so a changed manifest needs no new completion code.  After =per on SELECTOR=,
+a command completes for the hosts selected.
+
 * Dev clones
 
 A package whose repository is cloned in =~/dev/= is installed from there,

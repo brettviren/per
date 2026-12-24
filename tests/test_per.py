@@ -1,3 +1,5 @@
+import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -332,3 +334,89 @@ def test_completion_lists_completions():
     env = {"_PER_COMPLETE": "bash_complete", "COMP_WORDS": "per comp", "COMP_CWORD": "1"}
     res = CliRunner().invoke(cli, [], prog_name="per", env=env)
     assert "plain,completions" in res.output
+
+
+def complete(env, line, shell="bash"):
+    """What the program answers a shell for a line, which ends where TAB is pressed."""
+    words = f"per -c {env / 'per.toml'} --hosts {env / 'hosts.toml'} {line}"
+    *_, last = words.split(" ")
+    cword = last if shell == "fish" else str(len(words.split(" ")) - 1)
+    res = CliRunner().invoke(cli, [], prog_name="per", env={
+        "_PER_COMPLETE": f"{shell}_complete", "COMP_WORDS": words, "COMP_CWORD": cword})
+    assert not res.stderr
+    return res.output.splitlines()
+
+
+def values(env, line):
+    return [x.removeprefix("plain,") for x in complete(env, line) if x]
+
+
+def test_complete_from_manifest(env):
+    here = ["aqua:x/y", "markless", "orgface", "per", "spider"]
+    assert values(env, "install ") == values(env, "upgrade ") == here
+    assert values(env, "install per -n or") == ["orgface"]
+    assert "per" not in values(env, "install per ")
+    assert values(env, "why w") == ["wormhole"]  # though not for this host
+    assert values(env, "list -H y") == ["yo", "yobox"] == values(env, "list --host=y")
+    assert values(env, "adopt x --set ") == ["apps", "core"]
+
+
+def test_complete_selector(env):
+    assert values(env, "hosts ") == ["gui", "haiku", "home", "seat", "wcgpu0", "work", "x11", "yobox"]
+    assert values(env, "on home+!s") == ["home+!seat"]
+    assert values(env, "on work,ha") == ["work,haiku"]
+
+
+def test_complete_remote_command(env):
+    assert values(env, "on home ")[:2] == ["install", "list"] and "adopt" not in values(env, "on home ")
+    assert values(env, "on work install ") == ["aqua:x/y", "per"]
+    assert values(env, "on work install per ") == ["aqua:x/y"]
+    assert values(env, "on work list -H h") == ["haiku"]
+    assert values(env, "on work adopt ") == values(env, "on nowhere install ") == []
+
+
+def test_complete_installed(env, monkeypatch):
+    tools = {n: uv.Tool(n, env) for n in ("herbie", "per", "other")}
+    monkeypatch.setattr(uv, "installed", lambda: tools)
+    with (env / "per.toml").open("a") as f:
+        f.write('\n[[remove]]\non = "*"\npackages = ["uv:herbie", "cargo:gone"]\n')
+    assert values(env, "remove ") == ["uv:herbie"]
+    assert values(env, "on work remove ") == ["cargo:gone", "uv:herbie"]
+    assert values(env, "adopt ") == ["herbie", "other"]
+
+
+def test_complete_is_silent_about_trouble(env, monkeypatch):
+    monkeypatch.setenv("PER_HOST", "stranger")
+    assert values(env, "install ") == [] and "per" in values(env, "why ")
+    (env / "per.toml").write_text("not [valid toml")
+    assert values(env, "install ") == values(env, "on ") == []
+    assert "install" in values(env, "ins")
+
+
+def test_complete_help_per_shell(env):
+    assert "plain,orgface\tuv orgface[a;b] @ git+https://github.com/me/org-cli-helper" in complete(env, "why ", "fish")
+    assert [x.partition("\t")[0] for x in complete(env, "on 'home+h", "fish")] == ["plain,home+haiku", "plain,home+home"]
+    zsh = complete(env, "why ", "zsh")
+    assert zsh[:3] == ["plain", "aqua:x/y", "_"] and zsh[3:6] == ["plain", "markless", "build https://github.com/me/markless"]
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
+@pytest.mark.parametrize("pieces, line, seen, reply", [
+    (["per", "remove", "uv", ":", "he"], "per remove uv:he", "uv:he", "herbie"),
+    (["per", "remove", "uv", ":"], "per remove uv:", "uv:", "herbie"),
+    (["per", "remove", "u"], "per remove  u", "u", "uv:herbie"),
+    (["per", "remove", ""], "per remove ", "", "uv:herbie"),
+    (["per", "remove", "'uv:he"], "per remove 'uv:he", "'uv:he", "uv:herbie"),
+])
+def test_bash_words_with_colons(tmp_path, pieces, line, seen, reply):
+    fake = tmp_path / "per"
+    fake.write_text('#!/bin/sh\nprintf "%s" "$COMP_WORDS" > "$0.words"\necho "$COMP_CWORD" > "$0.cword"\necho plain,uv:herbie\n')
+    fake.chmod(0o755)
+    code = CliRunner().invoke(cli, ["completions", "-s", "bash"]).output
+    words = " ".join(map(shlex.quote, pieces))
+    script = (f"{code}\nCOMP_WORDS=({words}); COMP_CWORD={len(pieces) - 1}; COMP_LINE={shlex.quote(line)}\n"
+              f'_per_completion {fake}; echo "${{COMPREPLY[@]}}"')
+    out = subprocess.run(["bash", "--norc", "-c", script], capture_output=True, text=True)
+    assert (out.stdout.strip(), out.stderr) == (reply, "")
+    assert (tmp_path / "per.words").read_text() == f"per\nremove\n{seen}"
+    assert (tmp_path / "per.cword").read_text().strip() == "2"

@@ -13,6 +13,16 @@ import click
 import teli
 
 from per import config, dev, fleet, mise, removal, repo, status, uv
+from per.completers import (
+    complete_adoptable,
+    complete_command,
+    complete_host,
+    complete_known,
+    complete_selector,
+    complete_set,
+    complete_unwanted,
+    complete_wanted,
+)
 from per.completions import add_completions
 
 
@@ -55,7 +65,8 @@ class State:
 
 REMOTE = ("status", "install", "upgrade", "remove", "list", "why")  # adopt is not, as the manifest is shared
 PATH = click.Path(dir_okay=False, path_type=Path)
-host_option = click.option("-H", "--host", "host_name", metavar="HOST", help="Another host than this one.")
+host_option = click.option("-H", "--host", "host_name", metavar="HOST", shell_complete=complete_host,
+                           help="Another host than this one.")
 dry_option = click.option("-n", "--dry-run", is_flag=True, help="Only show the commands.")
 
 
@@ -101,7 +112,7 @@ def cmd_list(state, host_name):
 
 
 @cli.command("why")
-@click.argument("package")
+@click.argument("package", shell_complete=complete_known)
 @host_option
 @click.pass_obj
 def cmd_why(state, package, host_name):
@@ -115,7 +126,7 @@ def cmd_why(state, package, host_name):
 
 
 @cli.command("hosts")
-@click.argument("selector", default="*")
+@click.argument("selector", default="*", shell_complete=complete_selector)
 @click.pass_obj
 def cmd_hosts(state, selector):
     """List the hosts SELECTOR matches, by default all."""
@@ -186,7 +197,7 @@ def notice_shadow(clones: dict[str, dev.Clone], pkgs: list[config.Package]) -> N
 @cli.command("install")
 @click.option("-f", "--force", is_flag=True, help="Pass --force to uv, build again, and overwrite edits to mise's per.toml.")
 @dry_option
-@click.argument("packages", nargs=-1)
+@click.argument("packages", nargs=-1, shell_complete=complete_wanted)
 @click.pass_obj
 def cmd_install(state, force, dry_run, packages):
     """Install PACKAGES, by default all this host should have.
@@ -279,7 +290,7 @@ def cmd_status(state, offline, stale):
 
 
 @cli.command("remove")
-@click.argument("packages", nargs=-1)
+@click.argument("packages", nargs=-1, shell_complete=complete_unwanted)
 @click.option("-y", "--yes", is_flag=True, help="Do not ask first.")
 @dry_option
 @click.pass_obj
@@ -342,8 +353,9 @@ def cmd_remove(state, packages, yes, dry_run):
 
 
 @cli.command("adopt")
-@click.argument("names", nargs=-1, required=True, metavar="NAME...")
-@click.option("-s", "--set", "set_name", required=True, help="The set to add to.")
+@click.argument("names", nargs=-1, required=True, metavar="NAME...", shell_complete=complete_adoptable)
+@click.option("-s", "--set", "set_name", required=True, shell_complete=complete_set,
+              help="The set to add to.")
 @dry_option
 @click.pass_obj
 def cmd_adopt(state, names, set_name, dry_run):
@@ -373,8 +385,9 @@ def cmd_adopt(state, names, set_name, dry_run):
 
 
 @cli.command("on", context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
-@click.argument("selector")
-@click.argument("command", nargs=-1, required=True, type=click.UNPROCESSED)
+@click.argument("selector", shell_complete=complete_selector)
+@click.argument("command", nargs=-1, required=True, type=click.UNPROCESSED,
+                shell_complete=complete_command(lambda: cli, REMOTE))
 @click.pass_obj
 def cmd_on(state, selector, command):
     """Run a per COMMAND on every host SELECTOR matches.
@@ -411,7 +424,7 @@ def cmd_on(state, selector, command):
 
 @cli.command("upgrade")
 @dry_option
-@click.argument("packages", nargs=-1)
+@click.argument("packages", nargs=-1, shell_complete=complete_wanted)
 @click.pass_obj
 def cmd_upgrade(state, dry_run, packages):
     """Upgrade PACKAGES, by default all this host should have.
