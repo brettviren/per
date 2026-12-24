@@ -1,5 +1,6 @@
 # ~/.config/per/config.toml: what each of my accounts should have installed.
 # One file for all hosts; ~/.config/hosts.toml declares them and their tags.
+# An account that is not declared there gets nothing.
 
 # A package comes from its clone at DEV/REPO, editable, while that has modified
 # files or unpushed commits, and otherwise from its source.
@@ -23,11 +24,13 @@ backend = "git"
 url = "git@git.example.org:bv/{repo}.git"
 path = "~/{name}"
 
-# ---- sets: SOURCE:NAME, @SET, or the name of a [package] table below ---------
+# ---- sets: SOURCE:NAME, or the name of a set or of a [package] table below ----
+# A set can not have the name of a package.  A package takes from its sets what it
+# does not say itself, given as [sets.NAME] with `members` and any [package] key.
 
 [sets]
 core = ["home:scripts", "mine:per", "mine:clones", "mine:dee", "mine:mygits"]
-tools = ["@core", "fork:claude-history", "mine:orgface", "mine:wget-spider", "wirecell"]
+apps = ["core", "fork:claude-history", "mine:orgface", "mine:wget-spider", "wirecell"]
 mise = ["mise:uv", "mise:claude", "mise:yt-dlp", "mise:github:dolthub/dolt"]
 
 # ---- what goes where ---------------------------------------------------------
@@ -35,32 +38,36 @@ mise = ["mise:uv", "mise:claude", "mise:yt-dlp", "mise:github:dolthub/dolt"]
 
 [[assign]]
 on = "*"
-sets = ["core", "mise"]
+packages = ["core", "mise"]
 
 [[assign]]
 on = "home"
-sets = ["tools"]
-packages = ["mise:television"]  # single packages work too
+packages = ["apps", "mise:television"]  # sets or single packages
 except = ["wirecell"]           # left out of this assignment only
 
 [[exclude]]                     # beats every assignment
 on = "yobox"
 packages = ["wget-spider"]
 
+[[override]]                    # other values on some hosts; two that disagree
+on = "laptop"                   # are an error
+packages = ["orgface"]
+extras.add = ["indico"]         # `extras = [...]` would replace
+
 [[remove]]                      # uninstall what per did not install itself;
 on = "*"                        # what it did, just drop from the sets
 packages = ["uv:herbie", "cargo:markless"]
 
 # ---- packages that need more than a name -------------------------------------
-# Keys: source, repo, tag (else the default branch), dev (false: never use a
+# Keys: source or requirement, repo, tag (else the default branch), dev (false: never use a
 # clone); for uv: extras, with, python; for mise: version, options;
 # for git: path; for build: build, upstream, bin (the program, if named otherwise).
 
 [package.orgface]
 extras = ["semantic", "github"]
 
-[package.wirecell]              # a literal source, as `uv tool install` takes it
-source = "git+https://github.com/wirecell/wire-cell-python"
+[package.wirecell]              # what `uv tool install` takes
+requirement = "git+https://github.com/wirecell/wire-cell-python"
 
 [package.claude-history]
 upstream = "https://github.com/raine/claude-history"

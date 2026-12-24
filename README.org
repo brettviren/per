@@ -15,11 +15,16 @@ Then write two files, both the same on every account:
 - =~/.config/per/config.toml=: sources, sets of packages, and which hosts get
   which sets ([[file:examples/config.toml][example]]).
 
+[[https://github.com/brettviren/teli][teli]] reads both, and its README has the rest of the language: values for some
+hosts (=[[override]]=), tags with values, =unset=, and what happens when two rules
+disagree.  An account that is not in =hosts.toml= gets nothing, and per does nothing
+there.
+
 * Use
 
 #+begin_example
 per list [-H HOST]          # what a host should have
-per why PACKAGE [-H HOST]   # and why, or why not
+per why PACKAGE [-H HOST]   # and why, or why not, and what gave each value
 per hosts "home+seat"       # which hosts a selector matches
 per install [-n]            # install everything for this host (-n: only show)
 per upgrade [-n]            # upgrade it
@@ -68,3 +73,28 @@ nobody to ask on another host.
 Keep the =mise= directory out of anything shared between accounts, such as vcsh:
 per makes that file on each, and =config.toml= is then free for ad hoc =mise use
 -g=.  To change a tool that per manages, change the manifest.
+
+* From a manifest before teli
+
+An older manifest is an error, as is a new one to an older per, and neither
+installs or removes anything.  So update per on an account before its manifest:
+
+#+begin_src sh
+per on '*' upgrade per          # while all still have the older manifest; or, on one:
+uv tool install --reinstall git+https://github.com/brettviren/per
+#+end_src
+
+From a clone, that is =uv tool install --editable ~/dev/per --reinstall=.  Until
+then per does not start, as it lacks teli.
+
+| before                               | now                                          |
+|--------------------------------------+----------------------------------------------|
+| ="@core"= in a set                   | ="core"=                                     |
+| =sets = ["core"]= in a rule          | =packages = ["core"]=                        |
+| a set called as a package is         | an error: rename the set                     |
+| =source = "git+https://..."=         | =requirement = "git+https://..."=            |
+| only =[package]= tables, for all     | =on = "*"= in each, or an =[[assign]]=       |
+| ="*"= also meant unlisted accounts   | only those in =hosts.toml=                   |
+
+=$PER_HOST= still says which host this is; =$TELI_HOST= says it to every tool that
+uses teli.
