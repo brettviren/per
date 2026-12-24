@@ -83,6 +83,30 @@ class Zsh(ZshComplete):
 
 @add_completion_class
 class Fish(FishComplete):
+    """Click's fish code cuts a value, or its help, at a ","; this only splits off the type."""
+
+    source_template = """\
+function %(complete_func)s;
+    set -l response (env %(complete_var)s=fish_complete COMP_WORDS=(commandline -cp) \
+COMP_CWORD=(commandline -t) %(prog_name)s);
+
+    for completion in $response;
+        set -l metadata (string split -m 1 "," $completion);
+
+        if test $metadata[1] = "dir";
+            __fish_complete_directories $metadata[2];
+        else if test $metadata[1] = "file";
+            __fish_complete_path $metadata[2];
+        else if test $metadata[1] = "plain";
+            echo $metadata[2];
+        end;
+    end;
+end;
+
+complete --no-files --command %(prog_name)s --arguments \
+"(%(complete_func)s)";
+"""
+
     def get_completion_args(self) -> tuple[list[str], str]:
         args, incomplete = super().get_completion_args()
         if incomplete[:1] in ("'", '"'):  # fish gives an open quote as typed
@@ -90,11 +114,6 @@ class Fish(FishComplete):
             if incomplete and args and args[-1] == incomplete:
                 args.pop()
         return args, incomplete
-
-    def format_completion(self, item: CompletionItem) -> str:
-        if item.help:  # the fish code drops what is after a ","
-            item = CompletionItem(item.value, item.type, item.help.replace(",", ";"))
-        return super().format_completion(item)
 
 
 def current_shell() -> str | None:

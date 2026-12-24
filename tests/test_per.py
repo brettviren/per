@@ -399,10 +399,21 @@ def test_complete_is_silent_about_trouble(env, monkeypatch):
 
 
 def test_complete_help_per_shell(env):
-    assert "plain,orgface\tuv orgface[a;b] @ git+https://github.com/me/org-cli-helper" in complete(env, "why ", "fish")
+    assert "plain,orgface\tuv orgface[a,b] @ git+https://github.com/me/org-cli-helper" in complete(env, "why ", "fish")
     assert [x.partition("\t")[0] for x in complete(env, "on 'home+h", "fish")] == ["plain,home+haiku", "plain,home+home"]
     zsh = complete(env, "why ", "zsh")
     assert zsh[:3] == ["plain", "aqua:x/y", "_"] and zsh[3:6] == ["plain", "markless", "build https://github.com/me/markless"]
+
+
+@pytest.mark.skipif(not shutil.which("fish"), reason="needs fish")
+def test_fish_values_with_commas(tmp_path):
+    fake = tmp_path / "per"
+    fake.write_text("#!/bin/sh\nprintf 'plain,one,two\\thelp, more\\n'\n")
+    fake.chmod(0o755)
+    code = CliRunner().invoke(cli, ["completions", "-s", "fish"]).output
+    script = f"set -gx PATH {tmp_path} $PATH\n{code}\ncomplete -C 'per on one,'"
+    out = subprocess.run(["fish", "--no-config", "-c", script], capture_output=True, text=True)
+    assert (out.stdout, out.stderr) == ("one,two\thelp, more\n", "")
 
 
 @pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
