@@ -53,6 +53,9 @@ teli does this; see its docs/initial-design.md.
 of a package on a host into what its backend needs: urls, clone paths, and which
 keys go with which backend.
 
+teli takes all of `X:NAME` after the colon as the name, so `per/config.py` takes
+the end off `SOURCE:NAME#subdirectory=DIR` before teli reads the manifest.
+
 Unknown tags, sets, sources, packages and keys are errors, except that a key of
 the hosts file only gets a warning: that file may reach an account before a tool
 that knows the key.

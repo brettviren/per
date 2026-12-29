@@ -8,7 +8,7 @@ from pathlib import Path
 import tomlkit
 
 from per import dev, mise, status, uv
-from per.config import ConfigError, Manifest
+from per.config import SUBDIRECTORY, ConfigError, Manifest, package_name
 
 
 @dataclass
@@ -20,17 +20,18 @@ class Found:
 
     @property
     def name(self) -> str:
-        return self.ref.partition(":")[2] or self.ref
+        return package_name(self.ref)
 
 
-def _git_ref(m: Manifest, name: str, url: str, rev: str | None) -> Found:
+def _git_ref(m: Manifest, name: str, url: str, rev: str | None, subdirectory: str | None) -> Found:
     """Use a source whose template gives this url, or else the url itself."""
     repo = url.rstrip("/").removesuffix(".git").replace(":", "/").rsplit("/", 1)[-1]
     table = {"tag": rev} if rev else {}
+    fragment = f"{SUBDIRECTORY}{subdirectory}" if subdirectory else ""
     for s in m.sources.values():
         if s.backend == "uv" and s.url and uv.same_repo(s.url.format(name=name, repo=repo)) == uv.same_repo(url):
-            return Found(f"{s.name}:{name}", ({"repo": repo} if repo != name else {}) | table)
-    return Found(name, {"requirement": f"git+{url}"} | table)
+            return Found(f"{s.name}:{name}{fragment}", ({"repo": repo} if repo != name else {}) | table)
+    return Found(name, {"requirement": f"git+{url}{fragment}"} | table)
 
 
 def find(m: Manifest, name: str) -> Found:
@@ -48,13 +49,14 @@ def find(m: Manifest, name: str) -> Found:
         if tool.path:
             try:
                 url = dev.git(tool.path, "remote", "get-url", "origin").strip()
+                subdirectory = dev.git(tool.path, "rev-parse", "--show-prefix").strip().strip("/")
             except (OSError, RuntimeError) as e:
                 raise ConfigError(f"{name}: installed from {tool.path}, which has no origin to install from: {e}") from None
             if not url.startswith(("https://", "http://")):
                 url = _https(url)
-            found = _git_ref(m, tool.name, url.removesuffix(".git"), None)
+            found = _git_ref(m, tool.name, url.removesuffix(".git"), None, subdirectory)
         elif tool.git:
-            found = _git_ref(m, tool.name, *tool.git)
+            found = _git_ref(m, tool.name, *tool.git, tool.subdirectory)
         else:
             extras = f"[{','.join(sorted(tool.extras))}]" if tool.extras else ""
             literal = f"{tool.name}{extras}{tool.specifier}"

@@ -25,6 +25,7 @@ url = "git@git.example.org:bv/{repo}.git"
 path = "~/{name}"
 
 # ---- sets: SOURCE:NAME, or the name of a set or of a [package] table below ----
+# SOURCE:NAME#subdirectory=DIR is for a Python project in DIR of its repository.
 # A set can not have the name of a package.  A package takes from its sets what it
 # does not say itself, given as [sets.NAME] with `members` and any [package] key.
 

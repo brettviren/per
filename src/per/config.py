@@ -10,9 +10,12 @@ examples/config.toml and docs/design.md.
 from __future__ import annotations
 
 import os
+import re
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote
 
 from teli import Entity, Field, Kind, Model, Schema, TeliError, fill
 from teli import hosts as teli_hosts
@@ -22,6 +25,7 @@ BACKENDS = ("uv", "mise", "git", "build")
 ONLY_FOR = {"extras": "uv", "with": "uv", "python": "uv", "version": "mise", "options": "mise",
             "path": "git", "build": "build", "upstream": "build", "bin": "build"}
 REMOVE_FROM = ("uv", "mise", "cargo")
+SUBDIRECTORY = "#subdirectory="  # may follow SOURCE:NAME, as in the urls that uv takes
 
 
 SCHEMA = Schema(
@@ -86,6 +90,11 @@ class Package:
     build: str | None = None  # build only, like upstream and bin
     upstream: str | None = None
     bin: str | None = None  # the program it installs, if not called as the package
+    subdirectory: str | None = None  # uv only: where in the repository the project is
+
+    def project(self, clone: Path) -> Path:
+        """The directory to install from, in a clone of the repository."""
+        return clone / self.subdirectory if self.subdirectory else clone
 
 
 @dataclass
@@ -138,8 +147,45 @@ class Manifest:
 
 
 def package_name(ref: str) -> str:
-    """``mine:per`` and ``per`` both name per; ``mise:aqua:x/y`` names aqua:x/y."""
+    """``mine:per`` and ``per`` both name per; ``mise:aqua:x/y`` names aqua:x/y.
+
+    So does ``mine:per#subdirectory=x``.
+    """
+    ref = ref.partition(SUBDIRECTORY)[0]
     return ref.partition(":")[2] or ref
+
+
+def _take_subdirectories(text: str) -> tuple[str, dict[str, str]]:
+    """The manifest with each ``SOURCE:NAME#subdirectory=DIR`` as just ``SOURCE:NAME``, and DIR by NAME.
+
+    teli would take all that follows the colon as the name.  It reads text, so
+    the text is what to change, but only the strings found in lists of packages.
+    """
+    try:
+        data = tomllib.loads(text)
+    except ValueError:
+        return text, {}  # teli will say what is wrong, as it will of values of a wrong type
+    lists = []
+    if isinstance(sets := data.get("sets"), dict):
+        lists += [s.get("members") if isinstance(s, dict) else s for s in sets.values()]
+    for verb in ("assign", "exclude", "override"):
+        rules = data.get(verb)
+        for rule in rules if isinstance(rules, list) else ():
+            if isinstance(rule, dict):
+                lists += [rule.get("packages"), rule.get("except")]
+    found: dict[str, str] = {}
+    for ref in (r for refs in lists if isinstance(refs, list) for r in refs if isinstance(r, str)):
+        short, mark, given = ref.partition(SUBDIRECTORY)
+        if not mark or ":" not in short:
+            continue
+        name, directory = package_name(short), given.strip("/")
+        if given.startswith("/") or not re.fullmatch(r"[^\s#&?%\"'\\]+", directory) or ".." in directory.split("/"):
+            raise ConfigError(f"{ref}: the subdirectory must be a plain path in the repository")
+        if found.setdefault(name, directory) != directory:
+            raise ConfigError(f"{ref}: elsewhere the subdirectory of {name} is {found[name]}")
+        for quote in "\"'":
+            text = text.replace(f"{quote}{ref}{quote}", f"{quote}{short}{quote}")
+    return text, found
 
 
 def default_path() -> Path:
@@ -174,6 +220,12 @@ def split_git(url: str) -> tuple[str, str | None]:
     return f"{scheme}{sep}{host}{slash}{path}", rev or None
 
 
+def subdirectory(url: str) -> str | None:
+    """What ``URL#subdirectory=DIR`` says."""
+    m = re.search(r"(?:^|&)subdirectory=([^&\s]+)", url.partition("#")[2])
+    return unquote(m[1]).strip("/") or None if m else None
+
+
 def repo_name(url: str) -> str:
     """The directory ``git clone URL`` would make."""
     last = url.split("#")[0].rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
@@ -193,8 +245,11 @@ def _source(e: Entity) -> Source:
     return Source(e.name, backend, e["url"], _dev(d, backend != "git", where), e["path"], e["build"], e["upstream"])
 
 
-def _package(name: str, v: Mapping, sources: dict[str, Source], dev_root: str) -> Package:
-    """A package with the values ``v``: as declared, or as one host has it."""
+def _package(name: str, v: Mapping, sources: dict[str, Source], dev_root: str, subdir: str | None = None) -> Package:
+    """A package with the values ``v``: as declared, or as one host has it.
+
+    ``subdir`` is what a set gives after its name.
+    """
     where, d = SCHEMA.kinds["packages"].label(name), _given(v, "packages")
     if bool(v["source"]) == bool(v["requirement"]):
         raise ConfigError(f"{where}: needs a source, here or as SOURCE:{name} in a set, or else a requirement")
@@ -212,6 +267,16 @@ def _package(name: str, v: Mapping, sources: dict[str, Source], dev_root: str) -
     for key in sorted(set(d) & set(ONLY_FOR)):
         if ONLY_FOR[key] != src.backend:
             raise ConfigError(f"{where}: {key} is for the {ONLY_FOR[key]} backend, not {src.backend}")
+    if "#" in name and src.backend == "uv":
+        raise ConfigError(f"{where}: only {SUBDIRECTORY}DIR can follow the name of a package, as SOURCE:NAME{SUBDIRECTORY}DIR")
+    if subdir:
+        if src.backend != "uv":
+            raise ConfigError(f"{where}: a subdirectory is for the uv backend, not {src.backend}")
+        if not url:
+            raise ConfigError(f"{where}: a subdirectory needs a git source")
+        if "#" in url:
+            raise ConfigError(f"{where}: both its set and the url of {given} have a # part")
+        spec = url = f"{url}{SUBDIRECTORY}{subdir}"
     clone_name = repo_name(url) if url else None  # before a tag, which may hold a "/"
     if tag and src.backend in ("uv", "mise"):  # the others keep url and tag apart
         if not url or src.backend == "mise":
@@ -254,7 +319,8 @@ def _package(name: str, v: Mapping, sources: dict[str, Source], dev_root: str) -
     if src.backend == "build" and not either("build"):
         raise ConfigError(f"{where}: needs a build command, here or in [sources.{given}]")
     return Package(name, src.backend, given, spec, path, tuple(extras), tuple(v["with"]), v["python"], v["version"],
-                   v["options"], of_git, place, either("build"), either("upstream"), v["bin"])
+                   v["options"], of_git, place, either("build"), either("upstream"), v["bin"],
+                   subdirectory(url) if url and src.backend == "uv" else None)
 
 
 def _removes(model: Model) -> list[tuple[str, set[str], list[str]]]:
@@ -281,6 +347,10 @@ def parse(text: str, path: Path, hosts_path: Path | None = None) -> Manifest:
     """The manifest in ``text``, which is or will be at ``path``."""
     hosts_path = hosts_path or teli_hosts.default_path()
     try:
+        text, subdirs = _take_subdirectories(text)
+    except ConfigError as e:
+        raise ConfigError(f"{path}: {e}") from None
+    try:
         model = SCHEMA.load(path, shared=[hosts_path], texts={path: text})
     except TeliError as e:
         raise ConfigError(str(e)) from None
@@ -291,10 +361,11 @@ def parse(text: str, path: Path, hosts_path: Path | None = None) -> Manifest:
         if type(nag_days) is not int or nag_days < 0:
             raise ConfigError("nag_days must be a number of days")
         sources = {e.name: _source(e) for e in model.entities("sources")}
-        packages = {e.name: _package(e.name, e.values, sources, dev_root) for e in model.entities("packages")}
+        packages = {e.name: _package(e.name, e.values, sources, dev_root, subdirs.get(e.name))
+                    for e in model.entities("packages")}
         on: dict[str, dict[str, Package]] = {h.name: {} for h in model.entities("hosts")}
         for p in model.items("packages"):
-            on[str(p.at["on"])][p.name] = _package(p.name, p.values, sources, dev_root)
+            on[str(p.at["on"])][p.name] = _package(p.name, p.values, sources, dev_root, subdirs.get(p.name))
         if packages and on and not any(p.given for p in model.placements("packages")):
             raise ConfigError("no package is given to any host; use [[assign]]")  # or all would be uninstalled
         return Manifest(path, hosts_path, model, sources, packages, on, nag_days, _removes(model))

@@ -125,6 +125,8 @@ def cmd_why(state, package, host_name):
     if name not in st.manifest.packages:
         raise click.ClickException(f"{package}: not in {st.manifest.path}")
     click.echo(st.manifest.model.why("packages", name, on=h))
+    if (p := st.manifest.on[h.name].get(name)) and p.subdirectory:  # teli does not know of it
+        click.echo(f"  in the subdirectory {p.subdirectory} of its repository")
 
 
 @cli.command("hosts")

@@ -35,6 +35,20 @@ per dev [-d DIR] NAME...    # clone packages, or sets of them, to work on
 per on 'work+!wcgpu0' status   # run a command on other hosts, over ssh
 #+end_example
 
+* Projects in a subdirectory
+
+If a repository has its Python project in a subdirectory, say so where a set or a
+rule names the package, as in a URL for ~uv~:
+
+#+begin_src toml
+[sets]
+core = ["mine:tenday#subdirectory=tenday"]
+#+end_src
+
+The package is still called =tenday= elsewhere, as in =[package.tenday]= or =per
+install tenday=.  From a dev clone, that directory of it is installed.  Changes
+anywhere in the clone count as work.  A =requirement= takes the same ending.
+
 * Shell completion
 
 #+begin_example

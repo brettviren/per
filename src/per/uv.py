@@ -9,8 +9,9 @@ import subprocess
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote
 
-from per.config import Package, split_git
+from per.config import SUBDIRECTORY, Package, split_git
 from per.dev import Clone
 
 
@@ -25,7 +26,7 @@ def install_command(pkg: Package, clone: Clone | None = None, force: bool = Fals
     if force:
         cmd.append("--force")
     if clone:
-        return [*cmd, "--editable", str(clone.path) + (f"[{','.join(pkg.extras)}]" if pkg.extras else "")]
+        return [*cmd, "--editable", str(pkg.project(clone.path)) + (f"[{','.join(pkg.extras)}]" if pkg.extras else "")]
     return [*cmd, pkg.spec]
 
 
@@ -55,13 +56,14 @@ class Tool:
     python: str | None = None
     broken: str | None = None
     commands: tuple[Path, ...] = ()  # the links uv made
+    subdirectory: str | None = None  # of the git repository
 
     @property
     def source(self) -> str:
         if self.path:
             return str(self.path)
         if self.git:
-            return self.git[0] + (f"@{self.git[1]}" if self.git[1] else "")
+            return _described(*self.git, self.subdirectory)
         return "PyPI" + self.specifier
 
     def commit(self) -> str | None:
@@ -78,10 +80,19 @@ def tools_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "uv" / "tools"
 
 
-def _git(url: str) -> tuple[str, str | None]:
+def _described(url: str, rev: str | None, subdirectory: str | None) -> str:
+    return url + (f"@{rev}" if rev else "") + (f"{SUBDIRECTORY}{subdirectory}" if subdirectory else "")
+
+
+def _git(url: str) -> tuple[str, str | None, str | None]:
+    """The repository, revision and subdirectory of a git url in a receipt."""
     base, _, query = url.partition("?")
-    rev = re.search(r"(?:^|&)(?:rev|tag|branch)=([^&]+)", query)
-    return base, rev[1] if rev else None
+
+    def value(keys: str) -> str | None:
+        m = re.search(rf"(?:^|&)(?:{keys})=([^&]+)", query)
+        return unquote(m[1]) if m else None
+
+    return base, value("rev|tag|branch"), value("subdirectory")
 
 
 def _tool(env: Path) -> Tool:
@@ -99,11 +110,12 @@ def _tool(env: Path) -> Tool:
         broken = f"its source {path} is gone"
     elif not (env / "bin" / "python").exists():
         broken = "its Python is gone"
-    return Tool(name, env, Path(path) if path else None, _git(first["git"]) if "git" in first else None,
+    *git, subdirectory = _git(first["git"]) if "git" in first else (None,)
+    return Tool(name, env, Path(path) if path else None, tuple(git) or None,
                 first.get("specifier", ""), frozenset(map(norm, first.get("extras", []))),
                 frozenset(same_repo(_git(w["git"])[0]) if "git" in w else w["name"] for w in rest),
                 t.get("python"), broken,
-                tuple(Path(e["install-path"]) for e in t.get("entrypoints", []) if "install-path" in e))
+                tuple(Path(e["install-path"]) for e in t.get("entrypoints", []) if "install-path" in e), subdirectory)
 
 
 def installed() -> dict[str, Tool]:
@@ -121,13 +133,17 @@ def same_repo(url: str) -> str:
     return url.lower()
 
 
+def _same_dir(a: Path, b: Path) -> bool:
+    return a.exists() and b.exists() and a.samefile(b)
+
+
 def other_name(pkg: Package, tools: dict[str, Tool]) -> str | None:
     """The name uv has the package under, if that is not the manifest's."""
     if norm(pkg.name) in tools:
         return None
     for t in tools.values():
-        if (pkg.git and t.git and same_repo(t.git[0]) == same_repo(pkg.git[0])
-                or t.path and pkg.dev and t.path.exists() and pkg.dev.exists() and t.path.samefile(pkg.dev)):
+        if (pkg.git and t.git and same_repo(t.git[0]) == same_repo(pkg.git[0]) and t.subdirectory == pkg.subdirectory
+                or t.path and pkg.dev and _same_dir(t.path, pkg.project(pkg.dev))):
             return t.name
     return None
 
@@ -139,13 +155,13 @@ def rename_advice(pkg: Package, name: str) -> str:
 def mismatch(tool: Tool, pkg: Package, clone: Clone | None) -> str | None:
     """How a tool differs from what ``per install`` would make it."""
     if clone:
-        if not tool.path or not tool.path.exists() or not tool.path.samefile(clone.path):
+        if not tool.path or not _same_dir(tool.path, pkg.project(clone.path)):
             return f"from {tool.source}, but should use the dev clone {clone}"
     elif pkg.git:
         url, rev = pkg.git
         have = tool.git
-        if not have or same_repo(have[0]) != same_repo(url) or have[1] != rev:
-            return f"from {tool.source}, but should be from {url}" + (f"@{rev}" if rev else "")
+        if not have or same_repo(have[0]) != same_repo(url) or have[1] != rev or tool.subdirectory != pkg.subdirectory:
+            return f"from {tool.source}, but should be from {_described(url, rev, pkg.subdirectory)}"
     elif tool.path or tool.git:
         return f"from {tool.source}, but should be {pkg.spec}"
 

@@ -436,3 +436,60 @@ def test_bash_words_with_colons(tmp_path, pieces, line, seen, reply):
     assert (out.stdout.strip(), out.stderr) == (reply, "")
     assert (tmp_path / "per.words").read_text() == f"per\nremove\n{seen}"
     assert (tmp_path / "per.cword").read_text().strip() == "2"
+
+
+SUBDIR = """
+[sources.mine]
+url = "git+https://github.com/me/{{repo}}"
+[sets]
+all = ["mine:mono#subdirectory=py/mono", 'mine:plain']
+[[assign]]
+on = "*"
+packages = ["all"]
+[[exclude]]
+on = "yobox"
+packages = ["mine:mono"]
+[package.mono]
+{}
+"""
+
+
+@pytest.mark.parametrize("more, spec", [
+    ("", "git+https://github.com/me/mono#subdirectory=py/mono"),
+    ('tag = "v1"', "git+https://github.com/me/mono@v1#subdirectory=py/mono"),
+    ('extras = ["x"]\nrepo = "r"', "mono[x] @ git+https://github.com/me/r#subdirectory=py/mono"),
+])
+def test_subdirectory(env, more, spec):
+    m = load(env, SUBDIR.format(more))
+    p = m.on["haiku"]["mono"]
+    assert p.spec == uv.install_command(p)[-1] == spec and p.subdirectory == "py/mono"
+    assert "#" not in p.git[0] and p.dev.name == ("r" if "repo" in more else "mono")
+    assert set(m.on["yobox"]) == {"plain"} and m.packages["plain"].subdirectory is None
+    clone = uv.install_command(p, dev.Clone(p.dev, modified=1))
+    assert clone[-1] == f"{p.dev}/py/mono" + ("[x]" if "extras" in more else "")
+
+
+def test_subdirectory_in_a_rule_a_requirement_and_why(env):
+    text = '[sources.mine]\nurl = "git+https://h/me/{repo}"\n[[assign]]\non = "*"\n' \
+           'packages = ["mine:a#subdirectory=x/", "b"]\n[package.b]\nrequirement = "git+https://h/me/b#subdirectory=y"\n'
+    (env / "per.toml").write_text(text)
+    m = load(env)
+    assert m.packages["a"].spec == "git+https://h/me/a#subdirectory=x"
+    assert m.packages["b"].project(Path("/c")) == Path("/c/y")
+    for ref in ("a", "mine:a#subdirectory=x"):
+        assert "in the subdirectory x" in per(env, "why", ref).output
+
+
+@pytest.mark.parametrize("refs, message", [
+    ('"mine:a#subdirectory="', "must be a plain path"),
+    ('"mine:a#subdirectory=/x"', "must be a plain path"),
+    ('"mine:a#subdirectory=x/../.."', "must be a plain path"),
+    ('"mine:a#subdirectory=x", "mine:a#subdirectory=y"', "elsewhere the subdirectory of a is x"),
+    ('"mine:a#subdir=x"', "only #subdirectory=DIR can follow"),
+    ('"pypi:a#subdirectory=x"', "needs a git source"),
+    ('"mise:a#subdirectory=x"', "for the uv backend, not mise"),
+])
+def test_subdirectory_mistakes(env, refs, message):
+    with pytest.raises(config.ConfigError) as e:
+        load(env, f'[sources.mine]\nurl = "git+https://h/{{repo}}"\n[[assign]]\non = "*"\npackages = [{refs}]\n')
+    assert message in str(e.value)

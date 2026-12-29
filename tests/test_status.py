@@ -243,3 +243,24 @@ def test_adopt_into_a_set_with_values(env):
     (env / "per.toml").write_text(text)
     assert per(env, "adopt", "mine:q", "--set", "other").exit_code == 0
     assert config.load(env / "per.toml", env / "hosts.toml").packages["q"].with_ == ("w",)
+
+
+def test_subdirectory(env):
+    url = "https://github.com/me/mono"
+    tool(env, "sub", f', git = "{url}?subdirectory=py%2Fsub&rev=rel%2F1"')
+    tool(env, "other", f', git = "{url}?subdirectory=other"')
+    path = clone(env, "e")
+    git(path, "remote", "set-url", "origin", "git@github.com:me/e.git")
+    (path / "in").mkdir()
+    tool(env, "e", f', editable = "{path}/in"')
+    r = per(env, "adopt", "sub", "e", "--set", "all")
+    assert r.exit_code == 0 and '"mine:sub#subdirectory=py/sub"' in r.output, r.output
+    m = config.load(env / "per.toml", env / "hosts.toml")
+    sub, e, tools = m.packages["sub"], m.packages["e"], uv.installed()
+    assert sub.git == (url, "rel/1") and sub.subdirectory == "py/sub" and e.subdirectory == "in"
+    assert uv.mismatch(tools["sub"], sub, None) is None
+    assert uv.mismatch(tools["e"], e, dev.look(e)) is None
+    assert "mono#subdirectory=other, but should be from " in uv.mismatch(tools["other"], sub, None)
+    # another project of the same repository is not this one under another name
+    del tools["sub"]
+    assert uv.other_name(sub, tools) is None
